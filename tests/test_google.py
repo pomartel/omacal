@@ -251,6 +251,19 @@ class ForkIntegration(unittest.TestCase):
             write.assert_not_called()
             self.assertIn("compte", emit.call_args.args[0][0]["error"])
 
+    def test_a_lost_sign_in_offers_to_sign_in_again(self):
+        signed_out = google.Failure("gws is not signed in to Google. " + google.SIGN_IN)
+        with patch.object(google, "Google", side_effect=signed_out), patch.object(google, "emit") as emit:
+            self.assertEqual(google.main(["google.py", "probe"]), 1)
+            self.assertTrue(emit.call_args.args[0][0]["signIn"])
+        with patch.object(google, "Google", side_effect=signed_out), patch.object(google, "emit") as emit:
+            self.assertEqual(google.main(["google.py", "weeks", "2026-10-19"]), 1)
+            self.assertTrue(emit.call_args.args[0][-1]["signIn"])
+        offline = google.Failure("Could not reach Google. Check the connection.")
+        with patch.object(google, "Google", side_effect=offline), patch.object(google, "emit") as emit:
+            self.assertEqual(google.main(["google.py", "probe"]), 1)
+            self.assertFalse(emit.call_args.args[0][0]["signIn"])
+
     def test_fetched_weeks_survive_restart_without_network(self):
         result = [{"week": "2026-10-19", "events": [{"id": "one", "title": "Événement"}]}]
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"XDG_CACHE_HOME": folder}):

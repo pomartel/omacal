@@ -41,18 +41,24 @@ function helper(context, action, args) {
     dir + "/backends/google.py", action].concat(args || []).concat(context && context.account ? ["--account", String(context.account)] : [])
 }
 
+// gws signs in from a terminal: it prints a link, then waits for the
+// browser. The command returns once the terminal closes.
+var signInCommand = ["uwsm-app", "--", "xdg-terminal-exec", "--app-id=org.omarchy.terminal", "--title=Google Calendar",
+  "-e", "bash", "-c", "gws auth login -s calendar; code=$?; if (( code != 130 )); then omarchy-show-done $code; fi"]
+
 function probeCommand(context) {
   return helper(context, "probe")
 }
 
-// { mode, version, account, error, missing }: "api" once Google answered
+// { mode, version, account, error, missing, signIn }: "api" once Google answered
 // as the account gws is signed in to.
 function probe(output) {
   var answer = parseAnswer(output)
   if (answer && answer.ok === true)
     return { mode: "api", version: "", account: String(answer.account || "").substr(0, 256), error: "" }
   if (answer && answer.error)
-    return { mode: "", version: "", account: "", missing: answer.missing === true, error: String(answer.error).substr(0, 300) }
+    return { mode: "", version: "", account: "", missing: answer.missing === true, signIn: answer.signIn === true,
+      error: String(answer.error).substr(0, 300) }
   return { mode: "", version: "", account: "", error: "Google Calendar could not start. Is /usr/bin/python3 there?" }
 }
 
@@ -131,6 +137,7 @@ if (typeof module !== "undefined") {
     info: info,
     helper: helper,
     probeCommand: probeCommand,
+    signInCommand: signInCommand,
     probe: probe,
     modeNote: modeNote,
     fetchCommand: fetchCommand,

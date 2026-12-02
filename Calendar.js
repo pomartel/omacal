@@ -270,6 +270,22 @@ function rangeOutputError(raw) {
   return ""
 }
 
+// Whether that failure asks to sign in again.
+function rangeOutputSignIn(raw) {
+  var lines = String(raw === undefined || raw === null ? "" : raw).split("\n")
+  for (var i = 0; i < lines.length && i < 64; i++) {
+    var line = lines[i].replace(/^\s+|\s+$/g, "")
+    if (line.indexOf("\"signIn\"") === -1) continue
+    try {
+      var parsed = JSON.parse(line)
+      if (parsed && parsed.ok === false && parsed.signIn === true) return true
+    } catch (e) {
+      continue
+    }
+  }
+  return false
+}
+
 function parseCalendars(raw, source) {
   var text = String(raw === undefined || raw === null ? "" : raw).replace(/^\s+|\s+$/g, "")
   if (text === "") return null
@@ -1813,6 +1829,7 @@ if (typeof module !== "undefined") {
     normalizeEvents: normalizeEvents,
     parseRangeOutput: parseRangeOutput,
     rangeOutputError: rangeOutputError,
+    rangeOutputSignIn: rangeOutputSignIn,
     parseCalendars: parseCalendars,
     writableCalendars: writableCalendars,
     mergeCalendars: mergeCalendars,

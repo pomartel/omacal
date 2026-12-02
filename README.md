@@ -150,7 +150,10 @@ gws auth login -s calendar
 
 Then turn on **Google Calendar** in the settings. It reads every calendar
 switched on in Google Calendar's own list, as the account gws is signed in
-to, and shows that account under the switch.
+to, and shows that account under the switch. When gws is signed out, or
+Google no longer accepts its sign-in, the panel shows a **Sign in to Google**
+button that runs `gws auth login -s calendar` in a terminal and reads Google
+again once the terminal closes.
 
 - New events go on any Google calendar you can write to, with a reminder
   from the form and no invitations sent.

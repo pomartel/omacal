@@ -813,6 +813,8 @@ test("an edit stays within its service, and says which service to use instead", 
 test("a helper's own words for failed weeks reach the panel", function() {
   assert.strictEqual(Hey.rangeOutputError('{"week":"2026-10-19","error":true}\n{"ok":false,"error":"Run gws auth login."}'), "Run gws auth login.")
   assert.strictEqual(Hey.rangeOutputError('{"week":"2026-10-19","events":[]}'), "")
+  assert.strictEqual(Hey.rangeOutputSignIn('{"week":"2026-10-19","error":true}\n{"ok":false,"error":"Sign in.","signIn":true}'), true)
+  assert.strictEqual(Hey.rangeOutputSignIn('{"ok":false,"error":"Offline.","signIn":false}'), false)
   assert.strictEqual(Hey.localPath("file:///home/me/My%20Plugins/omacal/"), "/home/me/My Plugins/omacal/")
 })
 

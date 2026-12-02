@@ -1150,6 +1150,18 @@ Panel {
                   font.pixelSize: Style.font.bodySmall
                 }
 
+                Button {
+                  visible: !!root.hostWidget && root.hostWidget.googleNeedsSignIn === true
+                  text: Fr.t("action.sign_in_google")
+                  bordered: true
+                  enabled: !root.hostWidget || !root.hostWidget.signingIn
+                  foreground: root.contentForeground
+                  fontFamily: root.contentFontFamily
+                  fontSize: Style.font.bodySmall
+                  verticalPadding: Style.space(3)
+                  onClicked: root.hostWidget.signInToGoogle()
+                }
+
                 Text {
                   visible: root.hostWidget && root.hostWidget.writeError !== "" && !root.composing
                   width: parent.width

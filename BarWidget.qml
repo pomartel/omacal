@@ -183,6 +183,9 @@ BarWidget {
   // and very different things to put on screen.
   property bool loaded: false
   property string lastError: ""
+  // Google's error would go away by signing in again through gws.
+  readonly property bool googleNeedsSignIn: googleSource.enabled && googleSource.needsSignIn && googleSource.error !== ""
+  readonly property bool signingIn: signInProcess.running
   // The weeks the panel is showing, so a refresh re-reads what is on screen.
   property var visibleWeeks: []
 
@@ -209,6 +212,10 @@ BarWidget {
   function baseWeeks() {
     var monday = Cal.weekStartKey(root.todayKey)
     return [monday, Cal.addDays(monday, 7)]
+  }
+
+  function signInToGoogle() {
+    if (!signInProcess.running) signInProcess.running = true
   }
 
   function refreshCalendar(force) {
@@ -695,6 +702,14 @@ BarWidget {
   // Never run itself: each reminder starts a detached copy, which outlives
   // this widget and carries the event's text in its environment, not its
   // arguments (see notifyCommand). execDetached takes only arguments.
+  // Asked again once the terminal closes, signed in or not.
+  Process {
+    id: signInProcess
+    running: false
+    command: Google.signInCommand
+    onExited: root.reloadSource("google")
+  }
+
   Process {
     id: notifyProcess
     running: false

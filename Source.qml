@@ -38,6 +38,8 @@ Item {
   // The service's tool is not installed at all, which for a service the
   // user never set up is not worth a word.
   property bool missing: false
+  // Signing in again would fix the error.
+  property bool needsSignIn: false
   // Nothing is set up for it (no feeds), which is not an error at all.
   property bool quiet: false
   readonly property bool ready: enabled && mode !== ""
@@ -197,6 +199,7 @@ Item {
     root.error = Backend.message(!failed ? ""
       : (said !== "" ? said
         : (exitCode === 0 ? root.name + " did not answer. Is it signed in?" : root.name + " exited with status " + exitCode + ".")))
+    root.needsSignIn = failed && Cal.rangeOutputSignIn(stdout)
     root.weekCache = cache
     root.loaded = true
     root.fetchingWeeks = []
@@ -236,6 +239,7 @@ Item {
     root.mode = ""
     root.checked = false
     root.missing = false
+    root.needsSignIn = false
     root.quiet = false
     root.error = ""
     root.weekCache = ({})
@@ -303,6 +307,7 @@ Item {
         root.account = probed.account || ""
         root.mode = probed.mode || ""
         root.missing = probed.missing === true
+        root.needsSignIn = root.mode === "" && probed.signIn === true
         root.quiet = probed.quiet === true
         root.checked = true
         root.error = root.mode === "" ? Backend.message(probed.error || root.name + " could not start.") : ""

@@ -49,6 +49,8 @@ class Failure(Exception):
     def __init__(self, message, missing=False):
         super().__init__(message)
         self.missing = missing
+        # Signing in again would fix it, so the panel offers to.
+        self.sign_in = SIGN_IN in message
 
 
 def local_test_url(name, default):
@@ -682,9 +684,10 @@ def main(argv):
         return 0
     except Failure as error:
         if action == "weeks":
-            emit([{"week": key, "error": True} for key in keys] + [{"ok": False, "error": str(error)}])
+            emit([{"week": key, "error": True} for key in keys]
+                 + [{"ok": False, "error": str(error), "signIn": error.sign_in}])
         else:
-            emit([{"ok": False, "error": str(error), "missing": error.missing}])
+            emit([{"ok": False, "error": str(error), "missing": error.missing, "signIn": error.sign_in}])
         return 1
     except (KeyError, TypeError, ValueError, AttributeError):
         # Never a traceback: it could carry an event's text.

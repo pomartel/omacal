@@ -15,7 +15,8 @@ un répertoire privé ainsi que du texte échappé.
 Hors ligne, les noms des calendriers Google restent visibles depuis le cache,
 mais leurs événements ne peuvent pas être modifiés avant la reconnexion.
 Installez `googleworkspace-cli`, puis connectez le compte avec
-`gws auth login -s calendar`. Dans les réglages du plugin, indiquez ce même
+`gws auth login -s calendar`, ou avec le bouton **Se connecter à Google** que
+le panneau affiche quand la connexion manque ou a expiré. Dans les réglages du plugin, indiquez ce même
 compte dans `googleAccount`.
 
 Google est activé par défaut ; HEY, les flux et les suggestions de lieux sont
