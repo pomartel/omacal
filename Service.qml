@@ -204,10 +204,6 @@ Item {
   readonly property var nextEvent: Cal.currentOrNextEvent(todayEvents, displayDate.getTime())
   readonly property var alertEvent: Cal.imminentEvent(todayEvents, displayDate.getTime(), alertLeadMinutes)
 
-  // Reminders that came due before the shell started are not replayed.
-  readonly property real startedAt: Date.now()
-  property var shownReminders: ({})
-
   // ---- Fetching
 
   // This week and next are always kept: they are the reminders that can
@@ -330,7 +326,6 @@ Item {
     }))
     root.lastError = errors.join("\n")
     root.loaded = allLoaded || anyReady
-    if (changed) checkReminders()
   }
 
   function sourceById(id) {
@@ -364,26 +359,18 @@ Item {
 
   // ---- Reminders
 
-  function checkReminders() {
-    if (!root.readingWeeks || !root.notificationsEnabled || !root.loaded) return
-    var now = Date.now()
-    var due = Cal.dueReminders(root.events, now, root.startedAt - 60000, root.shownReminders)
-    if (due.length === 0) return
-    var shown = {}
-    for (var key in root.shownReminders) shown[key] = root.shownReminders[key]
-    for (var i = 0; i < due.length; i++) {
-      shown[due[i].key] = now
-      var source = sourceOf(due[i].event)
-      var reminder = Cal.notifyCommand(due[i].event, now, root.hour24,
-        source ? source.dayUrl(Cal.eventDayKeys(due[i].event)[0] || "") : "", due[i].remindMs)
+  ReminderSchedule {
+    id: reminders
+    active: root.readingWeeks && root.notificationsEnabled && root.loaded
+    events: root.events
+    onDue: function(event, at, now) {
+      var source = root.sourceOf(event)
+      var reminder = Cal.notifyCommand(event, now, root.hour24,
+        source ? source.dayUrl(Cal.eventDayKeys(event)[0] || "") : "", at)
       notifyProcess.command = reminder.command
       notifyProcess.environment = reminder.environment
       notifyProcess.startDetached()
     }
-    // Forgets what is long past, so the set does not grow for as long as the
-    // shell runs.
-    for (var old in shown) if (now - shown[old] > 2 * 86400000) delete shown[old]
-    root.shownReminders = shown
   }
 
   // ---- Writes. Each one goes to the service it belongs to (Writer.qml),
@@ -573,10 +560,16 @@ Item {
     if (safe !== "") Quickshell.execDetached(["xdg-open", safe])
   }
 
+  ElapsedTimer { id: elapsed }
+
   SystemClock {
     id: clock
     precision: SystemClock.Minutes
+    property real lastTick: Date.now()
     onDateChanged: {
+      var now = Date.now()
+      reminders.reconcile(now, now - lastTick - elapsed.restartMs())
+      lastTick = now
       var wasKey = root.todayKey
       root.displayDate = date
       // Midnight moved the day, and on Mondays the week with it.
@@ -589,16 +582,6 @@ Item {
     running: root.readingWeeks
     repeat: true
     onTriggered: root.refreshCalendar(true)
-  }
-
-  // Reminders are checked off the cached events, not off the services, so this is
-  // cheap enough to run often and lands within seconds of the minute.
-  Timer {
-    interval: 15000
-    running: root.readingWeeks && root.notificationsEnabled
-    repeat: true
-    triggeredOnStart: true
-    onTriggered: root.checkReminders()
   }
 
   // Asked again once the terminal closes, signed in or not.
