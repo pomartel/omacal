@@ -65,6 +65,15 @@ class CacheTests(unittest.TestCase):
         self.assertFalse(self.cache.read()["weeks"])
         self.assertEqual(self.cache.read()["calendars"], [{"id": "two"}])
 
+    def test_combined_update_writes_once_and_ignores_stale_metadata(self):
+        with patch.object(self.cache, "write", wraps=self.cache.write) as save:
+            self.cache.save_weeks([self.week()], 0, [{"id": "one"}])
+            save.assert_called_once()
+        self.cache.invalidate()
+        self.cache.save_weeks([self.week()], 0, [{"id": "wrong"}])
+        self.assertEqual(self.cache.read()["calendars"], [{"id": "one"}])
+        self.assertFalse(self.cache.read()["weeks"])
+
     def test_unwritable_cache_does_not_fail_google_operations(self):
         with patch.object(self.cache, "write", side_effect=OSError("Disk full")):
             self.cache.save_weeks([self.week()], 0)

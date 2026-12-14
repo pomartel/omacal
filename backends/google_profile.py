@@ -35,18 +35,16 @@ class Profile:
     def snapshot(self):
         return self.cache.read() if self.cache else self.Cache.empty()
 
-    def verify(self, google, calendars, failure):
-        if self.account:
-            primary = next((c["id"] for c in calendars(google) if c.get("primary")), "")
-            if primary.lower() != self.account.lower():
-                raise failure(MESSAGES["google.account_mismatch"])
+    def verify(self, primary, failure):
+        if self.account and primary.lower() != self.account.lower():
+            raise failure(MESSAGES["google.account_mismatch"])
 
     def begin_weeks(self):
         self.generation = self.snapshot()["generation"]
 
-    def save_weeks(self, weeks):
+    def save_weeks(self, weeks, calendars=None):
         if self.cache:
-            self.cache.save_weeks(weeks, self.generation)
+            self.cache.save_weeks(weeks, self.generation, calendars)
         return weeks
 
     def save_calendars(self, calendars):

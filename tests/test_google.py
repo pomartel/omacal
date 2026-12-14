@@ -222,6 +222,25 @@ class Failures(unittest.TestCase):
 
 
 class ForkIntegration(unittest.TestCase):
+    def test_one_list_including_hidden_primary_and_only_requested_ranges(self):
+        api = Pretend({("GET", "/users/me/calendarList"): {"items": [
+            dict(CALENDAR, primary=True, selected=False), dict(CALENDAR, id="shared", selected=True)]}})
+        pages = google.Google.pages
+        api.pages = lambda path, params, limit: pages(api, path, params, limit)
+        args = ["google.py", "weeks", "2026-12-14", "2026-12-21", "2027-12-06", "--account", CALENDAR["id"]]
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"XDG_CACHE_HOME": folder}):
+            with patch.object(google, "Google", return_value=api), patch.object(google, "emit") as emit:
+                self.assertEqual(google.main(args), 0)
+            saved = google.fork_profile(args).snapshot()
+            self.assertEqual(saved["calendars"], emit.call_args.args[0][-1]["calendars"])
+            self.assertEqual([c["id"] for c in saved["calendars"]], ["shared"])
+            self.assertEqual(len(saved["weeks"]), 3)
+        self.assertEqual(sum(path == "/users/me/calendarList" for _, path, _, _ in api.sent), 1)
+        self.assertEqual(sorted((path, p["timeMin"][:10], p["timeMax"][:10])
+                                for _, path, p, _ in api.sent if path.endswith("/events")),
+                         [("/calendars/shared/events", "2026-12-14", "2026-12-28"),
+                          ("/calendars/shared/events", "2027-12-06", "2027-12-13")])
+
     def test_write_invalidates_only_after_success(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"XDG_CACHE_HOME": folder}):
             args = ["google.py", "write", "--account", "me@example.test"]

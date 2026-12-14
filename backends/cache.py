@@ -87,12 +87,22 @@ class CalendarCache:
             if name and os.path.exists(name):
                 os.unlink(name)
 
-    def save_weeks(self, weeks, generation):
+    @staticmethod
+    def update_calendars(data, calendars):
+        if data["calendars"] and data["calendars"] != calendars:
+            data["weeks"] = {}
+            data["generation"] += 1
+        data["calendars"] = calendars
+        data["calendars_at"] = time.time()
+
+    def save_weeks(self, weeks, generation, calendars=None):
         try:
             with self.locked():
                 data = self.read()
                 if data["generation"] != generation:
                     return  # A write or calendar-selection change superseded this fetch.
+                if calendars is not None:
+                    self.update_calendars(data, calendars)
                 for week in weeks:
                     data["weeks"][week["week"]] = {"events": week["events"], "at": time.time()}
                 self.write(data)
@@ -103,11 +113,7 @@ class CalendarCache:
         try:
             with self.locked():
                 data = self.read()
-                if data["calendars"] and data["calendars"] != calendars:
-                    data["weeks"] = {}
-                    data["generation"] += 1
-                data["calendars"] = calendars
-                data["calendars_at"] = time.time()
+                self.update_calendars(data, calendars)
                 self.write(data)
         except OSError:
             pass

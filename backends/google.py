@@ -239,9 +239,15 @@ def writable(calendar):
     return calendar.get("accessRole") in ("owner", "writer")
 
 
-def listed_calendars(google):
+def listed_calendars(google, include_hidden=False):
     """The calendars shown in Google Calendar's own list."""
     calendars = google.pages("/users/me/calendarList", {"maxResults": 250}, CALENDAR_LIMIT)
+    if include_hidden:
+        return calendars
+    return visible_calendars(calendars)
+
+
+def visible_calendars(calendars):
     return [c for c in calendars if isinstance(c.get("id"), str) and c.get("selected") is True
             and not c.get("hidden") and not c.get("deleted")
             and c.get("accessRole") in ("freeBusyReader", "reader", "writer", "owner")]
@@ -329,18 +335,20 @@ def event_bounds(event):
 
 
 def project_event(event, calendar, palette):
-    """One Google event in Calendar for Omarchy's standard shape, or None to leave it out."""
+    """Return only the public event, without the bounds used to file it."""
+    return project_with_bounds(event, calendar, palette)[0]
+
+
+def project_with_bounds(event, calendar, palette):
     if event.get("status") == "cancelled" or event.get("eventType") == "workingLocation":
-        return None
+        return None, None, None
     start, end = event.get("start") or {}, event.get("end") or {}
     if not isinstance(event.get("id"), str) or not (start.get("date") or start.get("dateTime")):
-        return None
-    begins, _, all_day = event_bounds(event)
+        return None, None, None
+    begins, ends, all_day = event_bounds(event)
     if all_day:
-        first = dt.date.fromisoformat(start["date"])
-        after = dt.date.fromisoformat(end["date"]) if end.get("date") else first + dt.timedelta(days=1)
-        last = max(first, after - dt.timedelta(days=1))
-        starts_at, ends_at = first.isoformat() + "T00:00:00Z", last.isoformat() + "T00:00:00Z"
+        last = ends.date() - dt.timedelta(days=1)
+        starts_at, ends_at = begins.date().isoformat() + "T00:00:00Z", last.isoformat() + "T00:00:00Z"
     else:
         starts_at = start["dateTime"]
         ends_at = end.get("dateTime") or start["dateTime"]
@@ -364,7 +372,7 @@ def project_event(event, calendar, palette):
         "reminders": [(begins - dt.timedelta(minutes=m)).astimezone(dt.timezone.utc).isoformat() for m in minutes],
         "reminder_leads": [m * 60 for m in minutes],
         "editable": editable(event, calendar),
-    }
+    }, begins, ends
 
 
 def week_keys(values):
@@ -386,33 +394,36 @@ def palette_of(google, events):
     return {key: str(value.get("background", "")) for key, value in colors.items() if isinstance(value, dict)}
 
 
-def read_weeks(google, keys):
-    """Every listed calendar over the span the weeks cover, filed by week."""
-    first = dt.date.fromisoformat(keys[0])
-    last = dt.date.fromisoformat(keys[-1]) + dt.timedelta(days=7)
-    lower, upper = local_midnight(first), local_midnight(last)
-    calendars = listed_calendars(google)
+def read_weeks(google, keys, calendars=None):
+    """Fetch only contiguous runs. The caller supplies sorted, unique Mondays."""
+    if calendars is None:
+        calendars = listed_calendars(google)
+    ranges = []
+    for key in keys:
+        day = dt.date.fromisoformat(key)
+        start, end = local_midnight(day), local_midnight(day + dt.timedelta(days=7))
+        if not ranges or ranges[-1][-1][2] != start:
+            ranges.append([])
+        ranges[-1].append((key, start, end))
 
-    def read(calendar):
-        return calendar, google.pages("/calendars/%s/events" % quoted(calendar["id"]), {
-            "timeMin": lower.isoformat(), "timeMax": upper.isoformat(), "singleEvents": "true",
+    def read(job):
+        calendar, span = job
+        return calendar, span, google.pages("/calendars/%s/events" % quoted(calendar["id"]), {
+            "timeMin": span[0][1].isoformat(), "timeMax": span[-1][2].isoformat(), "singleEvents": "true",
             "maxResults": 2500, "showDeleted": "false"}, EVENT_LIMIT)
 
+    jobs = ((calendar, span) for calendar in calendars for span in ranges)
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        answers = list(pool.map(read, calendars))
-    palette = palette_of(google, [e for _, events in answers for e in events])
+        answers = list(pool.map(read, jobs))
+    palette = palette_of(google, (e for _, _, events in answers for e in events))
     weeks = {key: [] for key in keys}
     count = 0
-    for calendar, events in answers:
+    for calendar, span, events in answers:
         for raw in events:
-            event = project_event(raw, calendar, palette)
+            event, begins, ends = project_with_bounds(raw, calendar, palette)
             if event is None:
                 continue
-            begins, ends, _ = event_bounds(raw)
-            # Filed under every week it touches, the way HEY's weeks answer.
-            for key in keys:
-                monday = local_midnight(dt.date.fromisoformat(key))
-                sunday_night = local_midnight(dt.date.fromisoformat(key) + dt.timedelta(days=7))
+            for key, monday, sunday_night in span:
                 if begins < sunday_night and (ends > monday or (ends == begins and begins >= monday)):
                     weeks[key].append(event)
                     count += 1
@@ -666,19 +677,25 @@ def main(argv):
         if action not in ("probe", "calendars", "weeks", "write"):
             raise Failure("Calendar for Omarchy does not know that Google action.")
         request = read_request() if action == "write" else None
-        google = Google()
-        profile.verify(google, listed_calendars, Failure)
-        if action == "probe":
-            calendars = listed_calendars(google)
-            primary = next((c["id"] for c in calendars if c.get("primary")), "")
-            emit([{"ok": True, "account": primary, "calendars": len(calendars)}])
-        elif action == "calendars":
-            emit([profile.save_calendars([project_calendar(c) for c in listed_calendars(google)])])
-        elif action == "weeks":
+        if action == "weeks":
             if not keys:
                 raise Failure("No weeks to read.")
             profile.begin_weeks()
-            emit(profile.save_weeks(read_weeks(google, keys)))
+        google = Google()
+        if action != "write" or profile.account:
+            entries = listed_calendars(google, include_hidden=True)
+            primary = next((c["id"] for c in entries if c.get("primary")), "")
+            profile.verify(primary, Failure)
+            calendars = visible_calendars(entries)
+            projected = [project_calendar(c) for c in calendars]
+        if action == "probe":
+            emit([{"ok": True, "account": primary, "calendars": projected}])
+        elif action == "calendars":
+            emit([profile.save_calendars(projected)])
+        elif action == "weeks":
+            weeks = read_weeks(google, keys, calendars)
+            profile.save_weeks(weeks, projected)
+            emit(weeks + [{"calendars": projected}])
         else:
             emit([{"ok": True, "message": profile.wrote(write(google, request))}])
         return 0
