@@ -18,7 +18,7 @@ ShellRoot {
     return null
   }
   readonly property bool expectFailure: Quickshell.env("OMACAL_FIXTURE_DELETE_FAIL") === "1"
-  Plugin.BarWidget {
+  Plugin.Service {
     id: widget
     settings: ({ googleAccount: "calendar@example.test", notifications: false })
     onWriteFinished: function(ok, message) {

@@ -3,9 +3,9 @@ import Quickshell
 import "plugin" as Plugin
 import "plugin/Calendar.js" as Cal
 
-// The real bar widget with HEY, Google and a feed switched on, against the
+// The shared service with HEY, Google and a feed switched on, against the
 // fakes tests/sources/run.js serves: every source read and merged, then a
-// Google event created, edited and deleted through the widget.
+// Google event created, edited and deleted through the service.
 ShellRoot {
   id: root
   property int phase: 0
@@ -55,9 +55,8 @@ ShellRoot {
     return found.length > 0 ? found[0] : null
   }
 
-  Plugin.BarWidget {
+  Plugin.Service {
     id: widget
-    moduleName: "crmne.omacal"
     settings: ({
       id: "crmne.omacal", googleAccount: "cal@example.test", refreshIntervalSec: 30,
       googleEnabled: "true", heyEnabled: "true", feedsEnabled: "true",

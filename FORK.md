@@ -65,6 +65,15 @@ lectures et écritures. Aucun secret n’est enregistré dans le cache.
   écriture sont ignorées. Le calendrier principal peut être décoché sans
   empêcher la vérification du compte.
 
+## Plusieurs écrans
+
+Omarchy charge une seule instance de `Service.qml` par session. Les barres et
+l’ajout rapide partagent les sources, le cache, les rappels et le verrou
+d’écriture. Chaque panneau garde son mois, sa sélection et son formulaire.
+Le service combine les semaines demandées par les panneaux ouverts et ne
+retire une semaine que lorsque plus aucun panneau ni rappel ne la demande.
+Les commandes IPC ciblent le panneau ouvert, puis l’écran actif.
+
 ## Entretien
 
 Les traductions françaises se modifient dans `i18n/fr.json`, puis se génèrent

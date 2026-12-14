@@ -203,9 +203,9 @@ test('no write command can contain event text or time-track names', () => {
   const commands = [Api.sessionCommand(false), Api.sessionCommand(true), Backend.deleteCommand({ seriesId: '41', title: privateText }),
     Backend.trackStartCommand(), Backend.trackStopCommand(), Backend.trackDeleteCommand('123')]
   for (const command of commands) assert.ok(!command.join('\n').includes(privateText))
-  for (const filename of ['BarWidget.qml', 'QuickAdd.qml']) {
+  for (const filename of ['BarWidget.qml', 'QuickAdd.qml', 'Service.qml']) {
     const source = fs.readFileSync(path.join(__dirname, '..', filename), 'utf8')
-    assert.ok(source.includes('writer.heyCreate('))
+    assert.equal(source.includes('writer.heyCreate('), filename === 'Service.qml')
     assert.ok(!/(Backend|Hey)\.(createCommand|editCommand|trackRenameCommand)/.test(source))
   }
   assert.ok(fs.readFileSync(path.join(__dirname, '..', 'Writer.qml'), 'utf8').includes('apiWriter.create('))

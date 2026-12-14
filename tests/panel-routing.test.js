@@ -3,7 +3,7 @@ const fs = require('node:fs')
 const vm = require('node:vm')
 const path = require('node:path')
 
-const source = fs.readFileSync(path.join(__dirname, '../BarWidget.qml'), 'utf8')
+const source = fs.readFileSync(path.join(__dirname, '../Service.qml'), 'utf8')
 const route = source.match(/  function routePanelCommand\(method, focused\) \{[\s\S]*?\n  \}/)[0]
 let calls = []
 function widget(screen, opened = false, width = 100) {
@@ -13,10 +13,10 @@ function widget(screen, opened = false, width = 100) {
 const laptop = widget('eDP-1')
 const external = widget('DP-1')
 const placeholder = widget('DP-1', false, 0)
-const root = laptop
+const root = {}
 root.moduleName = 'pomartel.omacal'
-root.bar = { moduleWidgets: () => [laptop, external, placeholder] }
-const context = vm.createContext({ root })
+const Changes = { bars: () => [laptop, external, placeholder] }
+const context = vm.createContext({ root, Changes })
 vm.runInContext(route, context)
 
 context.routePanelCommand('togglePanel', 'DP-1')
@@ -27,7 +27,7 @@ assert.deepEqual(calls, ['DP-1', 'DP-1'])
 context.routePanelCommand('togglePanel', 'eDP-1')
 assert.deepEqual(calls, ['DP-1', 'DP-1', 'eDP-1'])
 laptop.opened = false
-root.bar = null
+Changes.bars = () => [laptop]
 context.routePanelCommand('togglePanel', '')
 assert.equal(calls.at(-1), 'eDP-1')
 

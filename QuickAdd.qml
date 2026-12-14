@@ -1,24 +1,12 @@
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons as Commons
 import qs.Commons
 import "Calendar.js" as Cal
 import "Changes.js" as Changes
-import "backends/Hey.js" as Hey
-import "backends/Google.js" as Google
 
-// The quick-add card: the calendar panel's new-event form on its own, in
-// the middle of the screen, a shortcut away (Alt+Shift+Space by default).
-// The same EventForm, so it is the same experience as the panel's + button.
-//
-// It talks to the services itself rather than through the bar widget, so it
-// works on a screen without a bar: the event goes to HEY's API or Google's
-// helper (Writer.qml), so its title and place are never on a command line.
-// The widget sees the new event through its live sync or its next read, and
-// remembers the calendar used last through the same `lastCalendarId`
-// setting.
+// Quick Add uses the same sources and write lock as all calendar panels.
 Item {
   id: root
 
@@ -28,41 +16,31 @@ Item {
 
   readonly property string moduleName: "pomartel.omacal"
 
-  property var calendars: []
-  property bool busy: false
-  property string pendingSource: ""
-  property string pendingDay: ""
-  property string error: ""
-  // Set the first time the card opens: the services are asked from then
-  // on, and not at all on a shell where it never does.
-  property bool wanted: false
-
-  readonly property var sourceContext: ({ dir: Cal.localPath(Qt.resolvedUrl(".")), account: String(root.setting("googleAccount", "")) })
-  readonly property var sources: [heySource, googleSource]
+  property var calendarService: null
+  readonly property var calendars: calendarService ? calendarService.writableCalendars : []
+  readonly property bool busy: !!calendarService && calendarService.writing
+  readonly property string error: {
+    if (!calendarService) return ""
+    if (calendarService.writeOwner === root && calendarService.writeError) return calendarService.writeError
+    return calendars.length ? "" : calendarService.lastError
+  }
+  Component.onCompleted: Changes.subscribe(root)
+  Component.onDestruction: Changes.unsubscribe(root)
 
   function open(payload) {
-    root.error = ""
     root.opened = true
-    root.wanted = true
-    for (var i = 0; i < root.sources.length; i++) root.sources[i].refresh([], false)
+    if (calendarService) {
+      if (calendarService.writeOwner === root && !busy) calendarService.writeError = ""
+      calendarService.prepareQuickAdd()
+    }
     Qt.callLater(function() { form.reset() })
   }
+
+  onCalendarServiceChanged: if (opened && calendarService) calendarService.prepareQuickAdd()
 
   function setting(key, fallback) {
     var entry = widgetEntry()
     return entry && entry[key] !== undefined && entry[key] !== null ? entry[key] : fallback
-  }
-
-  function updateCalendars() {
-    var lists = []
-    var errors = []
-    for (var i = 0; i < root.sources.length; i++) {
-      var source = root.sources[i]
-      if (source.ready) lists.push({ name: source.name, calendars: source.calendars })
-      else if (source.enabled && source.checked && source.error !== "" && !source.missing) errors.push(source.error)
-    }
-    root.calendars = Cal.writableCalendars(Cal.mergeCalendars(lists))
-    if (root.calendars.length === 0 && errors.length > 0 && !root.busy) root.error = errors.join(" ")
   }
 
   function close() {
@@ -79,16 +57,8 @@ Item {
     else open("{}")
   }
 
-  // The widget's entry in shell.json, where the panel keeps its settings.
   function widgetEntry() {
-    var config = root.shell ? root.shell.barConfig : null
-    var layout = config && config.layout ? config.layout : {}
-    for (var section in layout) {
-      var entries = Array.isArray(layout[section]) ? layout[section] : []
-      for (var i = 0; i < entries.length; i++)
-        if (entries[i] && entries[i].id === root.moduleName) return entries[i]
-    }
-    return null
+    return calendarService ? calendarService.widgetEntry : null
   }
 
   function lastCalendarKey() {
@@ -107,62 +77,15 @@ Item {
   }
 
   function submit(formValues) {
-    if (root.busy) return
-    var checked = Cal.validateEvent(formValues)
-    if (checked.error) {
-      root.error = checked.error
-      return
-    }
-    var source = checked.request.source === "google" ? googleSource : (checked.request.source === "hey" ? heySource : null)
-    if (!source || !source.ready) {
-      root.error = "Pick a calendar to put the event on."
-      return
-    }
-    pendingSource = source.sourceId
-    pendingDay = formValues.date
-    rememberCalendar(formValues.calendarKey)
-    root.error = ""
-    if (source === heySource) {
-      root.busy = writer.heyCreate(checked.request)
-    } else {
-      var write = Google.writeCommand("create", checked.request, root.sourceContext)
-      root.busy = writer.run(Google, write.command, write.input)
-    }
+    if (!calendarService || busy) return
+    if (calendarService.addEvent(formValues, root)) rememberCalendar(formValues.calendarKey)
   }
 
-  function finishAdd(ok, message) {
-    root.busy = false
-    if (ok) {
-      Changes.written(pendingSource, [pendingDay])
-      dismiss()
-      return
+  Connections {
+    target: root.calendarService
+    function onWriteFinished(ok, message, owner) {
+      if (owner === root && ok) root.dismiss()
     }
-    root.error = message
-  }
-
-  // The services a new event can go to, for their calendars only. They
-  // are asked when the card opens, not before.
-  Source {
-    id: heySource
-    backend: Hey
-    enabled: root.wanted && Cal.settingOn(root.setting("heyEnabled"), false)
-    context: root.sourceContext
-    readsWeeks: false
-    onUpdated: root.updateCalendars()
-  }
-
-  Source {
-    id: googleSource
-    backend: Google
-    enabled: root.wanted && Cal.settingOn(root.setting("googleEnabled"), true)
-    context: root.sourceContext
-    readsWeeks: false
-    onUpdated: root.updateCalendars()
-  }
-
-  Writer {
-    id: writer
-    onFinished: function(ok, message) { root.finishAdd(ok, message) }
   }
 
   PanelWindow {

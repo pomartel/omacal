@@ -3,7 +3,7 @@ import Quickshell
 import "plugin" as Plugin
 
 ShellRoot {
-  Plugin.BarWidget {
+  Plugin.Service {
     id: widget
     settings: ({ googleAccount: "calendar@example.test", notifications: false })
   }

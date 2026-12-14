@@ -32,8 +32,11 @@ Panel {
   // widget: the popout coordinator (and with it the open-panel dot under the
   // pill) compares against `slot.activeItem`, and switchPanelFrom looks the
   // slot up the same way.
+  // Shared calendar service. barIdentity remains the local widget.
   property var hostWidget: null
-  readonly property var barIdentity: hostWidget || root
+  property var barIdentity: root
+  property string renameTrackId: ""
+  readonly property string localError: hostWidget && hostWidget.writeOwner === root ? hostWidget.writeError : ""
 
   // ---- Today. SystemClock keeps this honest across midnight so the
   //      highlight rolls over without the panel being reopened.
@@ -100,17 +103,18 @@ Panel {
     Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
   }
   readonly property var selectedTracks: hostWidget && hostWidget.tracksByDay ? (hostWidget.tracksByDay[selectedKey] || []) : []
-  readonly property bool renamingTrack: !!hostWidget && hostWidget.renameTrackId !== ""
+  readonly property bool renamingTrack: root.renameTrackId !== ""
 
   function finishRenaming() {
-    if (root.hostWidget) root.hostWidget.renameTrackId = ""
+    root.renameTrackId = ""
     Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
   }
 
   onOpenedChanged: {
     if (root.opened) requestVisibleWeeks()
-    else if (root.hostWidget) root.hostWidget.showWeeks([])
+    else if (root.hostWidget) root.hostWidget.showWeeks([], root)
   }
+  Component.onDestruction: if (root.hostWidget && root.opened) root.hostWidget.showWeeks([], root)
   onWeeksChanged: requestVisibleWeeks()
   onHostWidgetChanged: requestVisibleWeeks()
 
@@ -120,7 +124,7 @@ Panel {
     if (!root.opened || !root.hostWidget || !root.weeks || root.weeks.length === 0) return
     var first = root.weeks[0].days[0].key
     var last = root.weeks[root.weeks.length - 1].days[6].key
-    root.hostWidget.showWeeks(Cal.weekKeysBetween(first, last))
+    root.hostWidget.showWeeks(Cal.weekKeysBetween(first, last), root)
   }
 
   function selectDay(key) {
@@ -246,11 +250,11 @@ Panel {
   function submitEvent(form) {
     if (!root.hostWidget) return
     if (eventForm.editing) {
-      if (root.hostWidget.editEvent(eventForm.editing, eventForm.opened, form)) root.selectDayKeepingForm(form.date)
+      if (root.hostWidget.editEvent(eventForm.editing, eventForm.opened, form, root)) root.selectDayKeepingForm(form.date)
       return
     }
     if (String(form.calendarKey || "") !== "") persistSettings({ lastCalendarId: String(form.calendarKey) })
-    if (root.hostWidget.addEvent(form)) root.selectDayKeepingForm(form.date)
+    if (root.hostWidget.addEvent(form, root)) root.selectDayKeepingForm(form.date)
   }
 
   // The event may be going on a day other than the selected one ("fri"),
@@ -278,7 +282,7 @@ Panel {
   function deleteEvent(event) {
     if (!root.hostWidget || !event) return
     root.deletingKey = event.key
-    if (!root.hostWidget.deleteEvent(event, root.selectedKey)) root.deletingKey = ""
+    if (!root.hostWidget.deleteEvent(event, root.selectedKey, root)) root.deletingKey = ""
   }
 
   // "MON 28": HEY's day heading, in English like the rest of the grid.
@@ -301,7 +305,9 @@ Panel {
   Connections {
     target: root.hostWidget
     ignoreUnknownSignals: true
-    function onWriteFinished(ok, message) {
+    function onTrackStopped(trackId, owner) { if (owner === root) root.renameTrackId = trackId }
+    function onWriteFinished(ok, message, owner) {
+      if (owner !== root) return
       root.deletingKey = ""
       if (ok && root.composing) root.cancelComposing()
     }
@@ -402,7 +408,7 @@ Panel {
     for (var key in values) entry[key] = values[key]
 
     root.settings = entry
-    if (root.hostWidget && "settings" in root.hostWidget) root.hostWidget.settings = entry
+    if (root.barIdentity !== root) root.barIdentity.settings = entry
     if (root.bar && root.bar.shell && typeof root.bar.shell.updateEntryInline === "function")
       root.bar.shell.updateEntryInline(root.moduleName, entry)
   }
@@ -1094,7 +1100,7 @@ Panel {
                   : (typeof root.hostWidget.calendarsFor === "function" ? root.hostWidget.calendarsFor(eventForm.editing) : root.hostWidget.writableCalendars)
                 defaultCalendarKey: Cal.normalizedCalendarKey(root.setting("lastCalendarId", ""))
                 busy: !!root.hostWidget && root.hostWidget.writing
-                error: root.hostWidget ? root.hostWidget.writeError : ""
+                error: root.hostWidget ? root.localError : ""
                 foreground: root.contentForeground
                 fontFamily: root.contentFontFamily
                 serviceName: !root.hostWidget ? "HEY"
@@ -1167,11 +1173,11 @@ Panel {
                 }
 
                 Text {
-                  visible: root.hostWidget && root.hostWidget.writeError !== "" && !root.composing
+                  visible: root.hostWidget && root.localError !== "" && !root.composing
                   width: parent.width
                   textFormat: Text.PlainText
                   wrapMode: Text.Wrap
-                  text: root.hostWidget ? Backend.message(root.hostWidget.writeError) : ""
+                  text: root.hostWidget ? Backend.message(root.localError) : ""
                   color: Commons.Color.urgent
                   font.family: root.contentFontFamily
                   font.pixelSize: Style.font.bodySmall
@@ -1204,17 +1210,18 @@ Panel {
                     track: modelData
                     dayKey: root.selectedKey
                     hour24: root.hour24
-                    renaming: !!root.hostWidget && root.hostWidget.renameTrackId === modelData.id
+                    renaming: !!root.hostWidget && root.renameTrackId === modelData.id
                     busy: !!root.hostWidget && root.hostWidget.writing
                     foreground: root.contentForeground
                     fontFamily: root.contentFontFamily
-                    onRenameStarted: if (root.hostWidget) root.hostWidget.renameTrackId = modelData.id
+                    onRenameStarted: if (root.hostWidget) root.renameTrackId = modelData.id
                     onRenameCanceled: root.finishRenaming()
                     onRenameRequested: function(name) {
-                      if (root.hostWidget) root.hostWidget.renameTimeTrack(modelData.id, name)
+                      root.renameTrackId = ""
+                      if (root.hostWidget) root.hostWidget.renameTimeTrack(modelData.id, name, root)
                       root.finishRenaming()
                     }
-                    onDeleteRequested: if (root.hostWidget) root.hostWidget.deleteTimeTrack(modelData.id)
+                    onDeleteRequested: if (root.hostWidget) root.hostWidget.deleteTimeTrack(modelData.id, root)
                   }
                 }
               }
@@ -1270,8 +1277,8 @@ Panel {
                   fontFamily: root.contentFontFamily
                   fontSize: Style.font.bodySmall
                   onClicked: {
-                    if (parent.track) root.hostWidget.stopTimeTrack()
-                    else root.hostWidget.startTimeTrack()
+                    if (parent.track) root.hostWidget.stopTimeTrack(root)
+                    else root.hostWidget.startTimeTrack(root)
                   }
                 }
               }

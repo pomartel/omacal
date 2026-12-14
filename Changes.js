@@ -1,17 +1,28 @@
 .pragma library
 
-// Quick Add and the bar panels live in the same shell, but have separate
-// sources. Publish only confirmed changes, without sharing event contents.
-var widgets = []
+// Bar entries do not always have shell.serviceFor(). Connect the shell's
+// single Service to its views in either load order, including hot reloads.
+var current = null
+var views = []
 
-function subscribe(widget) {
-  widgets.push(widget)
+function publish(service) {
+  current = service
+  views.forEach(function(view) { view.calendarService = service })
 }
 
-function unsubscribe(widget) {
-  widgets = widgets.filter(function(item) { return item !== widget })
+function withdraw(service) {
+  if (current === service) publish(null)
 }
 
-function written(sourceId, days) {
-  widgets.slice().forEach(function(widget) { widget.refreshDays(sourceId, days) })
+function subscribe(view) {
+  views.push(view)
+  view.calendarService = current
+}
+
+function unsubscribe(view) {
+  views = views.filter(function(item) { return item !== view })
+}
+
+function bars() {
+  return views.filter(function(view) { return view && "panelScreenName" in view })
 }

@@ -67,10 +67,12 @@ ShellRoot {
   property bool navigationStarted: false
   property var rangeWeeks: []
   readonly property var google: widget.sources[1]
-  Plugin.BarWidget {
+  Plugin.BarWidget { id: laptop }
+  Plugin.Service {
     id: widget
     settings: ({ googleAccount: "calendar@example.test", notifications: false })
-    onWriteFinished: function(ok, message) {
+    onWriteFinished: function(ok, message, owner) {
+      if (owner === quickAdd) return
       if (!ok) throw new Error("Fixture write failed: " + message)
       root.beforeQuickAdd = root.google.generation
       quickAdd.submit({title: "Fixture write", date: "2026-09-28", allDay: true,
@@ -79,18 +81,18 @@ ShellRoot {
   }
   Plugin.QuickAdd {
     id: quickAdd
-    wanted: true
     shell: QtObject {
       property var barConfig: ({ layout: { center: [{ id: "pomartel.omacal", googleAccount: "calendar@example.test" }] } })
       function hide(id) {
         if (quickAdd.error !== "" || quickAdd.busy) throw new Error("Quick-add write did not finish")
         if (root.google.generation !== root.beforeQuickAdd + 1) throw new Error("Quick Add missed the bar")
+        if (!external.panel.composing) throw new Error("Another screen lost its draft")
         console.log("OMACAL_QML_SMOKE_OK")
         Qt.quit()
       }
     }
   }
-  Plugin.QuickAdd { id: defaultQuickAdd }
+  Plugin.BarWidget { id: external }
   Plugin.EventForm {
     id: form
     calendars: widget.writableCalendars
@@ -102,19 +104,30 @@ ShellRoot {
     repeat: true
     onTriggered: {
       if (!root.keysChecked) { root.checkKeys(); root.keysChecked = true }
-      if (!root.google.checked || widget.loading || !widget.loaded || widget.calendars.length === 0 || !quickAdd.sources[1].ready || root.submitted) return
+      if (!root.google.checked || widget.loading || !widget.loaded || widget.calendars.length === 0 || !quickAdd.calendarService || root.submitted) return
       if (widget.lastError !== "") throw new Error(widget.lastError)
       if (widget.events.length === 0) throw new Error("No fixture events")
       if (widget.events[0].calendarId !== "calendar@example.test") throw new Error("Lost calendar ID")
       if (form.calendarKey !== "google:calendar@example.test") throw new Error("Form lost calendar ID")
-      if (quickAdd.sources[1].sourceId !== "google") throw new Error("Quick add uses wrong backend")
-      if (defaultQuickAdd.sources[1].sourceId !== "google") throw new Error("Default Google backend changed")
+      if (quickAdd.calendarService !== widget || laptop.calendarService !== widget || external.calendarService !== widget) throw new Error("Views do not share the service")
+      if (laptop.events !== external.events || laptop.events !== widget.events) throw new Error("Duplicate event model")
       if (!root.refreshRequested) {
         if (!root.google.weekIsFresh(widget.baseWeeks()[0])) throw new Error("Cold start did not fetch current events")
         if (widget.visibleWeeks.length || root.google.keepWeeks.length !== 2) throw new Error("Closed panel requested the month")
         var index = widget.byDay
         widget.rebuildIndex()
         if (index !== widget.byDay) throw new Error("Unchanged event data rebuilt the index")
+        // Overlapping requests must be deduplicated and released independently.
+        var first = widget.baseWeeks()[0], second = widget.baseWeeks()[1]
+        widget.showWeeks([first, second], laptop.panel)
+        widget.showWeeks([second], external.panel)
+        if (widget.visibleWeeks.length !== 2) throw new Error("Overlapping weeks duplicated")
+        widget.showWeeks([], laptop.panel)
+        if (widget.visibleWeeks.length !== 1 || widget.visibleWeeks[0] !== second) throw new Error("Closing one panel dropped the other")
+        widget.showWeeks([], external.panel)
+        laptop.panel.selectedKey = "2027-01-03"
+        external.panel.selectedKey = "2027-04-04"
+        if (laptop.panel.selectedKey !== "2027-01-03") throw new Error("Selections leaked between panels")
         root.refreshRequested = true
         widget.refreshCalendar(true)
         root.google.invalidate(widget.baseWeeks())
@@ -132,8 +145,7 @@ ShellRoot {
         var weeks = []
         for (var i = 0; i < 20; i++) weeks.push(Cal.addDays("2025-01-06", i * 7))
         root.rangeWeeks = weeks
-        widget.visibleWeeks = weeks
-        root.google.requestWeeks(weeks, true)
+        widget.showWeeks(weeks, laptop)
         return
       }
       if (widget.loading || root.google.queuedWeeks.length > 0) return
@@ -144,7 +156,7 @@ ShellRoot {
         for (var month = 0; month < 5; month++) {
           var page = []
           for (var day = 0; day < 6; day++) page.push(Cal.addDays("2024-01-01", (month * 6 + day) * 7))
-          widget.showWeeks(page)
+          widget.showWeeks(page, laptop)
           root.rangeWeeks = page
         }
         var keep = widget.baseWeeks().concat(root.rangeWeeks)
@@ -158,9 +170,12 @@ ShellRoot {
           throw new Error("French form date did not round-trip: " + form.dayText(frenchDay))
       }
       if (calendarPanel.weekdayLabel(1) !== "LUN.") throw new Error("Weekday is not French")
+      external.panel.composing = true
       root.submitted = true
       if (!widget.addEvent({title: "Fixture write", date: "2026-09-28", allDay: true,
-                           calendarKey: form.calendarKey})) throw new Error("Write did not start")
+                           calendarKey: form.calendarKey}, laptop.panel)) throw new Error("Write did not start")
+      if (widget.addEvent({}, external.panel) || widget.writeOwner !== laptop.panel || !quickAdd.busy)
+        throw new Error("Second view bypassed the shared write lock")
     }
   }
 }
