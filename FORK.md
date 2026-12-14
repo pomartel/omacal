@@ -74,7 +74,23 @@ Le service combine les semaines demandées par les panneaux ouverts et ne
 retire une semaine que lorsque plus aucun panneau ni rappel ne la demande.
 Les commandes IPC ciblent le panneau ouvert, puis l’écran actif.
 
+## Rappels
+
+Une minuterie à déclenchement unique vise le prochain rappel. Elle s’arrête
+quand il n’y a plus de rappel à venir ou que les notifications sont désactivées.
+Au premier changement de minute après une veille ou une correction d’horloge,
+le service recalcule les échéances si l’heure et le temps écoulé divergent.
+Il ignore les rappels vieux de plus de dix minutes et ceux déjà envoyés.
+
 ## Entretien
+
+`Calendar.js` expose les fonctions utilisées par les vues. Les calculs de dates
+sont dans `Dates.js`, les événements dans `Events.js`, la validation du
+formulaire dans `EventEditor.js` et les rappels dans `Reminders.js`.
+`Panel.qml` coordonne `MonthView.qml`, `DayView.qml` et `CalendarKeys.js`.
+`EventForm.qml` délègue les horaires et les fuseaux à `EventTimes.qml`, les
+rappels et la portée des modifications récurrentes à `EventOptions.qml`.
+
 
 Les traductions françaises se modifient dans `i18n/fr.json`, puis se génèrent
 avec `python3 tools/build-translations`. `i18n/Fr.js` est l’adaptateur généré,
@@ -95,11 +111,17 @@ Les protections contre les réponses périmées restent dans `Source.qml`.
 
 ```sh
 tests/run
+QT_QPA_PLATFORM=offscreen /usr/lib/qt6/bin/qmltestrunner -input tests/qt -o -,txt
 node tests/sources/run.js
+node tests/transport/run.js
 tests/qml-smoke
 tests/check-french-input
 omarchy plugin validate "$PWD"
 ```
+
+GitHub Actions exécute les deux premières commandes, vérifie les fichiers QML,
+les scripts et le modèle d’horloge d’origine. Les tests suivants nécessitent
+Omarchy et Quickshell sur le poste local.
 
 Les tests utilisent des données synthétiques. Le test de saisie nécessite
 Qt 6 et un compilateur C++ ; il ne remplace pas un essai physique du clavier.
