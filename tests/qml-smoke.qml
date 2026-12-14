@@ -14,6 +14,27 @@ ShellRoot {
     calendarPanel.handleCalendarKey(event)
     return event.accepted
   }
+  function checkForm() {
+    form.reset()
+    form.startInput = "09:00"
+    form.endInput = "10:00"
+    var fields = form.focusOrder()
+    form.handleKey({key: Qt.Key_Down, modifiers: 0}, fields[5])
+    if (form.startInput !== "09:15" || form.endInput !== "10:00") throw new Error("Wrong time field nudged")
+    form.toggleZones()
+    if (form.focusOrder().length !== fields.length + 2) throw new Error("Zone fields skipped")
+    form.toggleZones()
+    form.allDay = true
+    if (form.focusOrder().length !== fields.length - 2) throw new Error("All-day times still focusable")
+    form.editing = {recurring: true}
+    form.oneDayEditable = true
+    form.scope = "one"
+    var recurring = form.focusOrder()
+    form.handleKey({key: Qt.Key_Right, modifiers: 0}, recurring[recurring.length - 1])
+    if (form.scope !== "all") throw new Error("Series selector lost keyboard input")
+    form.reset()
+  }
+
   function checkKeys() {
     calendarPanel.selectedKey = "2026-01-31"
     calendarPanel.viewYear = 2026
@@ -112,6 +133,7 @@ ShellRoot {
       if (quickAdd.calendarService !== widget || laptop.calendarService !== widget || external.calendarService !== widget) throw new Error("Views do not share the service")
       if (laptop.events !== external.events || laptop.events !== widget.events) throw new Error("Duplicate event model")
       if (!root.refreshRequested) {
+        root.checkForm()
         if (!root.google.weekIsFresh(widget.baseWeeks()[0])) throw new Error("Cold start did not fetch current events")
         if (widget.visibleWeeks.length || root.google.keepWeeks.length !== 2) throw new Error("Closed panel requested the month")
         var index = widget.byDay

@@ -334,7 +334,7 @@ ShellRoot {
         var grid = shell.findByProperty(panel, "objectName", "monthGrid")
         var origin = grid.mapToItem(cardItem, 0, 0)
         var details = shell.findByProperty(panel, "objectName", "dayDetails")
-        var column = grid.parent.parent
+        var column = shell.findByProperty(panel, "objectName", "calendarColumn")
         var topGap = grid.mapToItem(column, 0, 0).y
         var bottomGap = column.height - details.mapToItem(column, 0, details.height).y
         if (Math.abs(topGap - bottomGap) > 1 || bottomGap < 1)

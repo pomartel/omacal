@@ -7,6 +7,7 @@ import qs.Commons
 import qs.Ui
 import "Model.js" as Model
 import "Calendar.js" as Cal
+import "CalendarKeys.js" as CalendarKeys
 
 // The clock’s calendar popup opens on the month grid.
 //
@@ -148,45 +149,13 @@ Panel {
   property bool keyboardHelpVisible: false
 
   function handleCalendarKey(event) {
-    if (root.editingLife || root.composing || root.showingSettings) return
-    var key = event.key
-    var text = event.text || ""
-    var ctrl = (event.modifiers & Qt.ControlModifier) !== 0
-    var dx = key === Qt.Key_Left || key === Qt.Key_H ? -1
-      : key === Qt.Key_Right || key === Qt.Key_L ? 1 : 0
-    var dy = key === Qt.Key_Up || key === Qt.Key_K ? -1
-      : key === Qt.Key_Down || key === Qt.Key_J ? 1 : 0
-    if (dx !== 0 || dy !== 0) {
-      if (ctrl) root.moveMonth(dx || dy, true)
-      else root.moveSelection(dx || dy * 7)
-    } else if (key === Qt.Key_Home || key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space || text.toLowerCase() === "t") root.goToToday()
-    else if (key === Qt.Key_Escape) root.close()
-    else if (key === Qt.Key_Tab || key === Qt.Key_Backtab)
-      root.switchPanel((event.modifiers & Qt.ShiftModifier) || key === Qt.Key_Backtab ? -1 : 1)
-    else if (text === "?") root.keyboardHelpVisible = !root.keyboardHelpVisible
-    else if (text === "[") root.moveMonth(-1)
-    else if (text === "]") root.moveMonth(1)
-    else if (text === "{") root.moveYear(-1)
-    else if (text === "}") root.moveYear(1)
-    else if (text.toLowerCase() === "w") root.toggleWeekStart()
-    else if (text.toLowerCase() === "e") root.editEvent(root.focusEvent())
-    else if (/^[1-9]$/.test(text) && Number(text) <= root.selectedEvents.length) root.editEvent(root.selectedEvents[Number(text) - 1])
-    else if (text.toLowerCase() === "n") root.newEvent()
-    else if (text.toLowerCase() === "s") root.openSettings()
-    else if (text.toLowerCase() === "r") root.refreshCalendar()
-    else if (text.toLowerCase() === "o") root.openSelectedDay()
-    else if (text === ",") root.moveSelection(-1)
-    else if (text === ".") root.moveSelection(1)
-    else if (text === "<") root.moveSelection(-7)
-    else if (text === ">") root.moveSelection(7)
-    else return
-    event.accepted = true
+    CalendarKeys.handle(root, event)
   }
 
   function newEvent() {
     if (!root.opened) root.open()
     root.composing = true
-    Qt.callLater(function() { eventForm.reset() })
+    Qt.callLater(function() { dayColumn.editor.reset() })
   }
 
   // Opens an event in the form, to change it here rather than in its
@@ -198,7 +167,7 @@ Panel {
       root.openEvent(event)
       return
     }
-    var values = Cal.eventFormValues(event, eventForm.localZone)
+    var values = Cal.eventFormValues(event, dayColumn.editor.localZone)
     if (!values) {
       root.openEvent(event)
       return
@@ -207,7 +176,7 @@ Panel {
     root.showingSettings = false
     root.composing = true
     var oneDay = root.hostWidget.editsOneDay(event)
-    Qt.callLater(function() { eventForm.load(event, values, oneDay) })
+    Qt.callLater(function() { dayColumn.editor.load(event, values, oneDay) })
   }
 
   function canEdit(event) {
@@ -249,8 +218,8 @@ Panel {
 
   function submitEvent(form) {
     if (!root.hostWidget) return
-    if (eventForm.editing) {
-      if (root.hostWidget.editEvent(eventForm.editing, eventForm.opened, form, root)) root.selectDayKeepingForm(form.date)
+    if (dayColumn.editor.editing) {
+      if (root.hostWidget.editEvent(dayColumn.editor.editing, dayColumn.editor.opened, form, root)) root.selectDayKeepingForm(form.date)
       return
     }
     if (String(form.calendarKey || "") !== "") persistSettings({ lastCalendarId: String(form.calendarKey) })
@@ -496,7 +465,7 @@ Panel {
     open: root.opened
     centerOnBar: true
     focusTarget: keyCatcher
-    contentWidth: panel.fittedContentWidth(gridColumn.width + panel.padding * 2
+    contentWidth: panel.fittedContentWidth(monthView.gridWidth + panel.padding * 2
       + Border.left(panel.borderSpec) + Border.right(panel.borderSpec))
     contentHeight: panel.fittedContentHeight(calendarColumn.implicitHeight)
 
@@ -518,12 +487,13 @@ Panel {
 
         Column {
           id: calendarColumn
+          objectName: "calendarColumn"
           topPadding: Style.space(6)
           bottomPadding: topPadding
           // Never narrower than the grid. The popup width is capped to what
           // the screen allows, and a fixed seven-column grid would otherwise
           // lose its last days off the edge instead of scrolling.
-          width: Math.max(calendarScroll.width, gridColumn.width)
+          width: Math.max(calendarScroll.width, monthView.gridWidth)
           spacing: Style.space(8)
 
           Text {
@@ -598,7 +568,7 @@ Panel {
             Item {
               id: lifeBlock
               anchors.horizontalCenter: parent.horizontalCenter
-              width: gridColumn.width
+              width: monthView.gridWidth
               height: Math.max(lifeLabel.implicitHeight, Style.space(10))
 
               Text {
@@ -662,296 +632,10 @@ Panel {
             }
           }
 
-          // ---- Month grid: week numbers down a gutter on the left, then
-          //      the seven day columns. Always six rows, so the popup is
-          //      exactly as tall in February as it is in August.
-          Item {
+          MonthView {
+            id: monthView
             width: parent.width
-            height: gridColumn.height
-
-            WheelHandler {
-              onWheel: function(event) {
-                // Horizontal wheels and touchpad side-scrolls report y === 0;
-                // without this they would every one read as "next month".
-                if (event.angleDelta.y === 0) return
-                root.moveMonth(event.angleDelta.y > 0 ? -1 : 1)
-              }
-            }
-
-            Column {
-              id: gridColumn
-              objectName: "monthGrid"
-              anchors.horizontalCenter: parent.horizontalCenter
-              spacing: Style.space(3)
-
-              Row {
-                id: headerRow
-                spacing: root.cellSpacing
-
-                // The week-number heading doubles as the week-start toggle.
-                // It is the one control in the panel whose meaning is not
-                // self-evident, so it carries a tooltip naming the day the
-                // click will switch to.
-                Rectangle {
-                  width: root.weekColumnWidth
-                  height: Style.space(16)
-                  radius: Style.cornerRadius
-                  color: weekStartMouse.containsMouse
-                    ? Style.hoverFillFor(root.contentForeground, Commons.Color.accent)
-                    : "transparent"
-
-                  Text {
-                    anchors.centerIn: parent
-                    text: Fr.t("text.s")
-                    color: weekStartMouse.containsMouse
-                      ? Style.hoverStateColor(root.contentForeground, Commons.Color.accent)
-                      : Qt.darker(root.contentForeground, 1.9)
-                    font.family: root.contentFontFamily
-                    font.pixelSize: Style.font.caption
-                    font.letterSpacing: 1
-                    font.bold: true
-                  }
-
-                  MouseArea {
-                    id: weekStartMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.toggleWeekStart()
-                  }
-
-                  PanelToolTip {
-                    visible: weekStartMouse.containsMouse
-                    text: Fr.t("calendar.week_start", root.nextWeekStartLabel)
-                    fontFamily: root.contentFontFamily
-                  }
-                }
-
-                Item {
-                  width: root.gutterWidth
-                  height: Style.space(16)
-                }
-
-                Repeater {
-                  model: root.weekdays
-
-                  Text {
-                    textFormat: Text.PlainText
-                    required property var modelData
-                    width: root.cellWidth
-                    height: Style.space(16)
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    text: root.weekdayLabel(modelData)
-                    color: Qt.darker(root.contentForeground, 1.5)
-                    font.family: root.contentFontFamily
-                    font.pixelSize: Style.font.caption
-                    font.letterSpacing: 1
-                    font.bold: true
-                  }
-                }
-              }
-
-              Repeater {
-                model: root.weeks
-
-                Row {
-                  required property var modelData
-                  spacing: root.cellSpacing
-
-                  Text {
-                    textFormat: Text.PlainText
-                    width: root.weekColumnWidth
-                    height: root.cellHeight
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    text: modelData.week
-                    color: Qt.darker(root.contentForeground, 1.9)
-                    font.family: root.contentFontFamily
-                    font.pixelSize: Style.font.caption
-                  }
-
-                  Item {
-                    width: root.gutterWidth
-                    height: root.cellHeight
-                  }
-
-                  Repeater {
-                    model: modelData.days
-
-                    Rectangle {
-                      id: dayCell
-                      required property var modelData
-                      readonly property var dayEvents: root.byDay[modelData.key] || []
-                      readonly property var chips: Cal.dayChips(dayEvents, 3)
-                      readonly property bool selected: modelData.key === root.selectedKey
-
-                      width: root.cellWidth
-                      height: root.cellHeight
-                      radius: Style.cornerRadius
-                      // The selected day takes a soft fill. Today is marked on
-                      // its number instead (below), so the two never compete.
-                      color: selected
-                        ? Style.selectionFillFor(root.contentForeground, Commons.Color.accent)
-                        : (cellMouse.containsMouse ? Style.hoverFillFor(root.contentForeground, Commons.Color.accent) : "transparent")
-
-                      // Today, the way HEY marks it: the number on HEY's warm
-                      // orange, the same as the day view's heading.
-                      Rectangle {
-                        visible: modelData.today
-                        anchors.centerIn: dayNumber
-                        width: Math.max(height, dayNumber.implicitWidth + Style.space(12))
-                        height: dayNumber.implicitHeight + Style.space(2)
-                        radius: height / 2
-                        color: Cal.todayColor
-                      }
-
-                      Text {
-                        id: dayNumber
-                        textFormat: Text.PlainText
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        // The number sits where it always does, chips or
-                        // not, so a row reads as one line of dates.
-                        y: Style.space(5)
-                        text: modelData.day
-                        color: modelData.today
-                          ? Cal.calendarInk
-                          : (modelData.inMonth
-                            ? (modelData.weekend ? Qt.darker(root.contentForeground, 1.45) : root.contentForeground)
-                            : Qt.darker(root.contentForeground, 2.2))
-                        font.family: root.contentFontFamily
-                        font.pixelSize: Style.font.body
-                        font.bold: modelData.today
-                      }
-
-                      // One chip per calendar color, with the count of that
-                      // day's events in it. Dimmed outside the month, the
-                      // same way the numbers are.
-                      Row {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        anchors.bottom: parent.bottom
-                        anchors.bottomMargin: Style.space(6)
-                        spacing: Style.space(2)
-                        opacity: modelData.inMonth ? 1 : 0.4
-
-                        Repeater {
-                          model: dayCell.chips
-
-                          Rectangle {
-                            required property var modelData
-                            // Kept small on purpose: the date is what the grid
-                            // is for, and the chips only answer "how busy?".
-                            height: Style.space(10)
-                            width: Math.max(height + Style.space(2), chipText.implicitWidth + Style.space(5))
-                            radius: Math.max(3, Math.round(height / 3.5))
-                            color: modelData.overflow
-                              ? Qt.rgba(root.contentForeground.r, root.contentForeground.g, root.contentForeground.b, 0.28)
-                              : Cal.calendarColor(modelData.color, Commons.Color.accent)
-
-                            Text {
-                              id: chipText
-                              anchors.centerIn: parent
-                              textFormat: Text.PlainText
-                              text: modelData.overflow ? "+" + modelData.count : modelData.count
-                              color: modelData.overflow ? root.contentForeground : Cal.calendarInk
-                              font.family: root.contentFontFamily
-                              font.pixelSize: Math.max(7, Style.font.caption - 3)
-                              font.bold: true
-                            }
-                          }
-                        }
-                      }
-
-                      MouseArea {
-                        id: cellMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.selectDay(modelData.key)
-                        onDoubleClicked: {
-                          root.selectDay(modelData.key)
-                          root.newEvent()
-                        }
-                      }
-
-                      PanelToolTip {
-                        visible: cellMouse.containsMouse && dayCell.dayEvents.length > 0
-                        text: root.dayTooltip(dayCell.dayEvents, modelData.key)
-                        fontFamily: root.contentFontFamily
-                      }
-                    }
-                  }
-                }
-              }
-            }
-
-            // Hairline down the week-number gutter, drawn only beside the
-            // day rows so it does not cut through the header band.
-            Rectangle {
-              x: gridColumn.x + root.weekColumnWidth + root.cellSpacing + Math.round((root.gutterWidth - width) / 2)
-              y: gridColumn.y + headerRow.height + gridColumn.spacing
-              width: Style.spacing.hairline
-              height: gridColumn.height - headerRow.height - gridColumn.spacing
-              color: root.contentForeground
-              opacity: 0.1
-            }
-          }
-
-          // ---- Month navigation.
-          Item {
-            width: parent.width
-            height: monthNav.height
-
-            Item {
-              id: monthNav
-              anchors.horizontalCenter: parent.horizontalCenter
-              width: gridColumn.width
-              height: monthLabel.implicitHeight + Style.space(10)
-
-              Text {
-                id: monthLabel
-                textFormat: Text.PlainText
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.verticalCenter: parent.verticalCenter
-                // Fixed width so the chevrons hold still between a
-                // "MAY 2026" and a "SEPTEMBER 2026".
-                width: Style.space(130)
-                horizontalAlignment: Text.AlignHCenter
-                text: root.viewDate.toLocaleDateString(root.labelLocale, "MMMM yyyy").toUpperCase()
-                color: Qt.darker(root.contentForeground, 1.4)
-                font.family: root.contentFontFamily
-                font.pixelSize: Style.font.body
-                font.letterSpacing: 1
-
-                TapHandler {
-                  onDoubleTapped: root.startEditingLife()
-                }
-              }
-
-              PanelActionButton {
-                // Pulled out by the button's own padding so the glyph, not
-                // its hit box, lines up with the grid edge.
-                anchors.left: parent.left
-                anchors.leftMargin: -Style.space(8)
-                anchors.verticalCenter: parent.verticalCenter
-                iconText: "󰅁"
-                tooltipText: Fr.t("text.mois_precedent")
-                foreground: root.contentForeground
-                fontFamily: root.contentFontFamily
-                onClicked: root.moveMonth(-1)
-              }
-
-              PanelActionButton {
-                anchors.right: parent.right
-                anchors.rightMargin: -Style.space(8)
-                anchors.verticalCenter: parent.verticalCenter
-                iconText: "󰅂"
-                tooltipText: Fr.t("text.mois_suivant")
-                foreground: root.contentForeground
-                fontFamily: root.contentFontFamily
-                onClicked: root.moveMonth(1)
-              }
-            }
+            calendar: root
           }
 
           // ---- The selected day, as HEY draws one: its heading (today in
@@ -968,7 +652,7 @@ Panel {
               visible: root.showingSettings
               y: Style.space(12)
               anchors.horizontalCenter: parent.horizontalCenter
-              width: gridColumn.width
+              width: monthView.gridWidth
               panel: root
               host: root.hostWidget
               foreground: root.contentForeground
@@ -976,312 +660,13 @@ Panel {
               onClosed: root.closeSettings()
             }
 
-            Column {
+            DayView {
               id: dayColumn
-              objectName: "dayDetails"
+              calendar: root
               visible: !root.showingSettings
               y: Style.space(4)
               anchors.horizontalCenter: parent.horizontalCenter
-              width: gridColumn.width
-              spacing: Style.space(8)
-
-              Rectangle {
-                width: parent.width
-                height: Style.spacing.hairline
-                color: root.contentForeground
-                opacity: 0.1
-              }
-
-              Item {
-                width: parent.width
-                height: Math.max(dayPill.height, dayActions.height)
-
-                Rectangle {
-                  id: dayPill
-                  anchors.left: parent.left
-                  anchors.verticalCenter: parent.verticalCenter
-                  width: dayPillText.implicitWidth + Style.space(18)
-                  height: dayPillText.implicitHeight + Style.space(6)
-                  radius: height / 2
-                  color: root.selectedIsToday ? Cal.todayColor : "transparent"
-
-                  Text {
-                    id: dayPillText
-                    anchors.centerIn: parent
-                    textFormat: Text.PlainText
-                    text: root.dayHeading(root.selectedKey)
-                    color: root.selectedIsToday ? Cal.calendarInk : root.contentForeground
-                    font.family: root.contentFontFamily
-                    font.pixelSize: Style.font.subtitle
-                    font.bold: true
-                    font.letterSpacing: 0.5
-                  }
-                }
-
-                Text {
-                  anchors.left: dayPill.right
-                  anchors.leftMargin: Style.space(8)
-                  anchors.right: dayActions.left
-                  anchors.rightMargin: Style.space(8)
-                  anchors.verticalCenter: parent.verticalCenter
-                  textFormat: Text.PlainText
-                  text: Cal.relativeDayLabel(root.selectedKey, root.todayKey)
-                  elide: Text.ElideRight
-                  color: Qt.darker(root.contentForeground, 1.5)
-                  font.family: root.contentFontFamily
-                  font.pixelSize: Style.font.bodySmall
-                }
-
-                Row {
-                  id: dayActions
-                  anchors.right: parent.right
-                  anchors.rightMargin: -Style.space(8)
-                  anchors.verticalCenter: parent.verticalCenter
-                  spacing: Style.space(4)
-
-                  // Back to today, once you have wandered off it.
-                  Button {
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: !root.selectedIsToday || !root.viewingCurrentMonth
-                    text: Fr.t("action.today_short")
-                    tooltipText: Fr.t("text.revenir_a_aujourdhui_t")
-                    bordered: true
-                    foreground: root.contentForeground
-                    fontFamily: root.contentFontFamily
-                    fontSize: Style.font.bodySmall
-                    verticalPadding: Style.space(3)
-                    onClicked: root.goToToday()
-                  }
-
-                  PanelActionButton {
-                    iconText: "󰐕"
-                    tooltipText: Fr.t("text.nouvel_evenement_n")
-                    enabled: !!root.hostWidget && root.hostWidget.writableCalendars.length > 0
-                    foreground: root.contentForeground
-                    fontFamily: root.contentFontFamily
-                    onClicked: root.newEvent()
-                  }
-
-                  PanelActionButton {
-                    iconText: "󰏌"
-                    visible: !!root.hostWidget && root.hostWidget.capabilities.dayLink
-                    tooltipText: Fr.t("text.ouvrir_cette_journee_dans") + (root.hostWidget ? (root.hostWidget.dayLinkName || root.hostWidget.backendName) : "") + " (O)"
-                    foreground: root.contentForeground
-                    fontFamily: root.contentFontFamily
-                    onClicked: root.openSelectedDay()
-                  }
-
-                  PanelActionButton {
-                    iconText: "󰒓"
-                    tooltipText: Fr.t("text.parametres_s")
-                    foreground: root.contentForeground
-                    fontFamily: root.contentFontFamily
-                    onClicked: root.openSettings()
-                  }
-
-                  PanelActionButton {
-                    iconText: "󰑐"
-                    tooltipText: root.hostWidget && root.hostWidget.loading ? Fr.t("source.loading", root.hostWidget.backendName) : Fr.t("text.actualiser_r")
-                    foreground: root.contentForeground
-                    fontFamily: root.contentFontFamily
-                    opacity: root.hostWidget && root.hostWidget.loading ? 0.45 : 1
-                    onClicked: root.refreshCalendar()
-                  }
-                }
-              }
-
-              EventForm {
-                id: eventForm
-                visible: root.composing
-                width: parent.width
-                dayKey: root.selectedKey
-                todayKey: root.todayKey
-                calendars: !root.hostWidget ? []
-                  : (typeof root.hostWidget.calendarsFor === "function" ? root.hostWidget.calendarsFor(eventForm.editing) : root.hostWidget.writableCalendars)
-                defaultCalendarKey: Cal.normalizedCalendarKey(root.setting("lastCalendarId", ""))
-                busy: !!root.hostWidget && root.hostWidget.writing
-                error: root.hostWidget ? root.localError : ""
-                foreground: root.contentForeground
-                fontFamily: root.contentFontFamily
-                serviceName: !root.hostWidget ? "HEY"
-                  : (eventForm.editing && typeof root.hostWidget.serviceName === "function" ? root.hostWidget.serviceName(eventForm.editing) : root.hostWidget.backendName)
-                placeSuggestions: Cal.settingOn(root.setting("placeSuggestions"), false)
-                onSubmitted: function(form) { root.submitEvent(form) }
-                onCanceled: root.cancelComposing()
-                onOpenRequested: function(url) { if (root.hostWidget) root.hostWidget.openUrl(url) }
-              }
-
-              Column {
-                visible: !root.composing
-                width: parent.width
-                spacing: Style.space(4)
-
-                Repeater {
-                  model: root.selectedEvents
-
-                  EventCard {
-                    required property var modelData
-                    width: parent.width
-                    event: modelData
-                    dayKey: root.selectedKey
-                    hour24: root.hour24
-                    nowMs: root.nowMs
-                    foreground: root.contentForeground
-                    fontFamily: root.contentFontFamily
-                    busy: root.deletingKey === modelData.key
-                    deletable: root.canDelete(modelData)
-                    onActivated: root.activateEvent(modelData)
-                    onJoinRequested: root.joinEvent(modelData)
-                    onDeleteRequested: root.deleteEvent(modelData)
-                  }
-                }
-
-                // What an empty day means depends on whether the services
-                // answered.
-                Text {
-                  visible: root.selectedEvents.length === 0 || (root.hostWidget && root.hostWidget.lastError !== "")
-                  width: parent.width
-                  topPadding: Style.space(4)
-                  bottomPadding: Style.space(4)
-                  textFormat: Text.PlainText
-                  wrapMode: Text.Wrap
-                  text: {
-                    var host = root.hostWidget
-                    if (!host) return ""
-                    if (host.lastError !== "") return host.lastError
-                    if (!host.loaded) return Fr.t("source.loading", host.backendName)
-                    if (host.anySourceReady === false) return Fr.t("calendar.none")
-                    return root.selectedIsToday ? Fr.t("text.aucun_evenement_aujourdhui") : Fr.t("text.aucun_evenement_ce_jour_la")
-                  }
-                  color: root.hostWidget && root.hostWidget.lastError !== ""
-                    ? Commons.Color.urgent
-                    : Qt.darker(root.contentForeground, 1.6)
-                  font.family: root.contentFontFamily
-                  font.pixelSize: Style.font.bodySmall
-                }
-
-                Button {
-                  visible: !!root.hostWidget && root.hostWidget.googleNeedsSignIn === true
-                  text: Fr.t("action.sign_in_google")
-                  bordered: true
-                  enabled: !root.hostWidget || !root.hostWidget.signingIn
-                  foreground: root.contentForeground
-                  fontFamily: root.contentFontFamily
-                  fontSize: Style.font.bodySmall
-                  verticalPadding: Style.space(3)
-                  onClicked: root.hostWidget.signInToGoogle()
-                }
-
-                Text {
-                  visible: root.hostWidget && root.localError !== "" && !root.composing
-                  width: parent.width
-                  textFormat: Text.PlainText
-                  wrapMode: Text.Wrap
-                  text: root.hostWidget ? Backend.message(root.localError) : ""
-                  color: Commons.Color.urgent
-                  font.family: root.contentFontFamily
-                  font.pixelSize: Style.font.bodySmall
-                }
-              }
-
-              // ---- Time tracked on the day. A track just stopped comes up
-              //      with its name field open.
-              Column {
-                visible: !root.composing && root.selectedTracks.length > 0
-                width: parent.width
-                spacing: Style.space(4)
-
-                Text {
-                  textFormat: Text.PlainText
-                  topPadding: Style.space(4)
-                  text: Fr.t("tracking.total", Cal.durationLabel(Cal.trackedOnDay(root.selectedTracks, root.selectedKey)))
-                  color: Qt.darker(root.contentForeground, 1.5)
-                  font.family: root.contentFontFamily
-                  font.pixelSize: Style.font.caption
-                  font.letterSpacing: 1
-                }
-
-                Repeater {
-                  model: root.selectedTracks
-
-                  TimeTrackRow {
-                    required property var modelData
-                    width: parent.width
-                    track: modelData
-                    dayKey: root.selectedKey
-                    hour24: root.hour24
-                    renaming: !!root.hostWidget && root.renameTrackId === modelData.id
-                    busy: !!root.hostWidget && root.hostWidget.writing
-                    foreground: root.contentForeground
-                    fontFamily: root.contentFontFamily
-                    onRenameStarted: if (root.hostWidget) root.renameTrackId = modelData.id
-                    onRenameCanceled: root.finishRenaming()
-                    onRenameRequested: function(name) {
-                      root.renameTrackId = ""
-                      if (root.hostWidget) root.hostWidget.renameTimeTrack(modelData.id, name, root)
-                      root.finishRenaming()
-                    }
-                    onDeleteRequested: if (root.hostWidget) root.hostWidget.deleteTimeTrack(modelData.id, root)
-                  }
-                }
-              }
-
-              // ---- HEY's time tracking, on today: one tap to start, one to
-              //      stop, and how long it has been running.
-              Item {
-                visible: root.selectedIsToday && !root.composing && !!root.hostWidget && root.hostWidget.capabilities.timeTracking
-                width: parent.width
-                height: visible ? trackButton.implicitHeight : 0
-
-                readonly property var track: root.hostWidget ? root.hostWidget.timeTrack : null
-
-                Text {
-                  id: trackIcon
-                  anchors.left: parent.left
-                  anchors.verticalCenter: parent.verticalCenter
-                  text: "󱎫"
-                  color: parent.track ? Commons.Color.urgent : Qt.darker(root.contentForeground, 1.6)
-                  font.family: root.contentFontFamily
-                  font.pixelSize: Style.font.icon
-                }
-
-                Text {
-                  anchors.left: trackIcon.right
-                  anchors.leftMargin: Style.space(8)
-                  anchors.right: trackButton.left
-                  anchors.rightMargin: Style.space(8)
-                  anchors.verticalCenter: parent.verticalCenter
-                  textFormat: Text.PlainText
-                  elide: Text.ElideRight
-                  text: {
-                    var track = parent.track
-                    if (!track) return Fr.t("text.aucun_suivi_en_cours")
-                    var since = Cal.formatTime(new Date(track.startMs), root.hour24)
-                    return Fr.t("text.suivi_en_cours") + Cal.durationLabel(root.nowMs - track.startMs)
-                      + Fr.t("text.depuis") + since + (track.title !== "" ? " · " + track.title : "")
-                  }
-                  color: parent.track ? root.contentForeground : Qt.darker(root.contentForeground, 1.6)
-                  font.family: root.contentFontFamily
-                  font.pixelSize: Style.font.bodySmall
-                }
-
-                Button {
-                  id: trackButton
-                  anchors.right: parent.right
-                  anchors.verticalCenter: parent.verticalCenter
-                  text: parent.track ? Fr.t("text.arreter") : Fr.t("text.demarrer")
-                  iconText: parent.track ? "󰓛" : "󰐊"
-                  bordered: true
-                  enabled: !!root.hostWidget && !root.hostWidget.writing
-                  foreground: root.contentForeground
-                  fontFamily: root.contentFontFamily
-                  fontSize: Style.font.bodySmall
-                  onClicked: {
-                    if (parent.track) root.hostWidget.stopTimeTrack(root)
-                    else root.hostWidget.startTimeTrack(root)
-                  }
-                }
-              }
+              width: monthView.gridWidth
             }
           }
         }

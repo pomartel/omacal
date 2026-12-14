@@ -79,11 +79,11 @@ Item {
   property alias titleInput: titleField.text
   property alias dayInput: dateField.text
   property alias untilInput: untilField.text
-  property alias startInput: startField.text
-  property alias endInput: endField.text
+  property alias startInput: times.startInput
+  property alias endInput: times.endInput
   property alias locationInput: locationField.text
-  property alias zoneInput: startZone.text
-  property alias endZoneInput: endZone.text
+  property alias zoneInput: times.zoneInput
+  property alias endZoneInput: times.endZoneInput
   // HEY keeps the zones out of sight until its globe is clicked.
   property bool showZones: false
   property string calendarKey: ""
@@ -132,10 +132,10 @@ Item {
   // What the keys do where the focus is, one line under the form.
   readonly property string keyHint: {
     if (calendarRow.activeFocus) return Fr.t("text.calendrier_tab_suivant_entree_enregistrer_echap_annuler")
-    if (remindRow.activeFocus) return Fr.t("text.rappel_tab_suivant_entree_enregistrer_echap_annuler")
-    if (scopeRow.activeFocus) return Fr.t("text.cette_occurrence_ou_toute_la_serie_entree_enregistrer")
+    if (options.remindRow.activeFocus) return Fr.t("text.rappel_tab_suivant_entree_enregistrer_echap_annuler")
+    if (options.scopeRow.activeFocus) return Fr.t("text.cette_occurrence_ou_toute_la_serie_entree_enregistrer")
     if (dateField.activeFocus || untilField.activeFocus) return Fr.t("text.jour_maj_semaine_tab_suivant_entree_enregistrer")
-    if (startZone.activeFocus || endZone.activeFocus) return Fr.t("text.saisir_une_ville_choisir_alt_z_masquer_les_fuseaux")
+    if (times.startZone.activeFocus || times.endZone.activeFocus) return Fr.t("text.saisir_une_ville_choisir_alt_z_masquer_les_fuseaux")
     if (locationField.activeFocus && places.results.length > 0) return Fr.t("text.choisir_un_lieu_entree_selectionner_echap_masquer")
     return Fr.t("text.tab_champ_suivant_alt_calendrier_alt_rappel_alt_a_journee_entiere")
   }
@@ -185,11 +185,9 @@ Item {
     var day = Cal.isDayKey(root.dayKey) ? root.dayKey : today
     dateField.text = dayText(day)
     var start = Cal.suggestedStart(day, new Date())
-    startField.text = start
-    endField.text = ""
-    startZone.reset()
-    endZone.reset()
-    root.showZones = false
+    root.startInput = start
+    root.endInput = ""
+    times.resetZones()
     root.allDay = false
     root.remind = "30m"
     root.localError = ""
@@ -211,8 +209,8 @@ Item {
     dateField.text = dayText(values.date)
     untilField.text = values.spanDays > 0 ? untilText(Cal.addDays(values.date, values.spanDays)) : ""
     root.allDay = values.allDay
-    startField.text = values.allDay ? Cal.suggestedStart(values.date, new Date()) : values.startTime
-    endField.text = values.allDay ? "" : values.endTime
+    root.startInput = values.allDay ? Cal.suggestedStart(values.date, new Date()) : values.startTime
+    root.endInput = values.allDay ? "" : values.endTime
     root.remind = values.remind
     // The event's own calendar, even one the form cannot offer (the row
     // then shows none chosen), so saving never moves it by accident.
@@ -264,10 +262,10 @@ Item {
       title: titleField.text,
       date: root.resolvedDay,
       allDay: root.allDay,
-      startTime: startField.text,
-      endTime: endField.text,
-      timeZone: root.allDay ? "" : startZone.chosen,
-      endTimeZone: root.allDay ? "" : endZone.chosen,
+      startTime: root.startInput,
+      endTime: root.endInput,
+      timeZone: root.allDay ? "" : times.startZone.chosen,
+      endTimeZone: root.allDay ? "" : times.endZone.chosen,
       calendarKey: root.calendarKey,
       location: locationField.text,
       remind: root.remind,
@@ -279,11 +277,11 @@ Item {
 
   // Tab order, skipping the time fields while the event is all day.
   function focusOrder() {
-    var order = [titleField, dateField, untilField, calendarRow, allDayRow]
-    if (!root.allDay) order.push(startField, endField)
-    if (!root.allDay && root.showZones) order.push(startZone, endZone)
-    order.push(locationField, remindRow)
-    if (root.repeating) order.push(scopeRow)
+    var order = [titleField, dateField, untilField, calendarRow, times.allDayRow]
+    if (!root.allDay) order.push(times.startField, times.endField)
+    if (!root.allDay && root.showZones) order.push(times.startZone, times.endZone)
+    order.push(locationField, options.remindRow)
+    if (root.repeating) order.push(options.scopeRow)
     return order
   }
 
@@ -295,19 +293,8 @@ Item {
     next.forceActiveFocus()
   }
 
-  // Shows the zones and puts the keyboard in the start's; hiding them goes
-  // back to local time, so what is hidden is never what is sent.
   function toggleZones() {
-    if (root.showZones) {
-      var inZone = startZone.activeFocus || endZone.activeFocus
-      startZone.reset()
-      endZone.reset()
-      root.showZones = false
-      if (inZone) startField.forceActiveFocus()
-    } else {
-      root.showZones = true
-      Qt.callLater(function() { startZone.forceActiveFocus() })
-    }
+    times.toggleZones()
   }
 
   function takePlace(index) {
@@ -372,21 +359,16 @@ Item {
     else if (alt && key === Qt.Key_Z && !root.allDay) toggleZones()
     else if (item === calendarRow && (left || key === Qt.Key_Up)) stepCalendar(-1)
     else if (item === calendarRow && (right || key === Qt.Key_Down)) stepCalendar(1)
-    else if (item === scopeRow && (left || right)) root.scope = Cal.cycle(root.scopeValues, root.scope, left ? -1 : 1)
-    else if (item === remindRow && left) stepReminder(-1)
-    else if (item === remindRow && right) stepReminder(1)
-    else if (item === allDayRow && (key === Qt.Key_Space || left || right)) root.allDay = !root.allDay
+    else if (item === options.scopeRow && (left || right)) root.scope = Cal.cycle(root.scopeValues, root.scope, left ? -1 : 1)
+    else if (item === options.remindRow && left) stepReminder(-1)
+    else if (item === options.remindRow && right) stepReminder(1)
+    else if (item === times.allDayRow && (key === Qt.Key_Space || left || right)) root.allDay = !root.allDay
     else if (item === dateField && key === Qt.Key_Up) stepDay(shift ? -7 : -1)
     else if (item === dateField && key === Qt.Key_Down) stepDay(shift ? 7 : 1)
     else if (item === untilField && key === Qt.Key_Up) stepUntil(shift ? -7 : -1)
     else if (item === untilField && key === Qt.Key_Down) stepUntil(shift ? 7 : 1)
-    else if (item === startField && (key === Qt.Key_Up || key === Qt.Key_Down))
-      startField.text = Cal.nudgeClock(startField.text, key === Qt.Key_Up ? -15 : 15, Cal.suggestedStart(root.resolvedDay, new Date()))
-    else if (item === endField && (key === Qt.Key_Up || key === Qt.Key_Down)) {
-      // A blank end is "an hour after the start", so that is where it moves from.
-      var from = Cal.shiftClock(startField.text, 60)
-      endField.text = Cal.nudgeClock(endField.text !== "" ? endField.text : from, key === Qt.Key_Up ? -15 : 15, from)
-    }
+    else if ((item === times.startField || item === times.endField) && (key === Qt.Key_Up || key === Qt.Key_Down))
+      times.nudge(item, key === Qt.Key_Up ? -15 : 15)
     else return
     event.accepted = true
   }
@@ -594,170 +576,10 @@ Item {
     }
     }
 
-    // All day, the two times, and HEY's globe. Each time's zone sits under
-    // it, as in HEY, hidden until the globe is clicked (or Alt+Z).
-    Row {
-      id: timeRow
+    EventTimes {
+      id: times
       width: parent.width
-      spacing: Style.space(10)
-      readonly property real lineHeight: startField.height
-
-      Item {
-        id: allDayRow
-        y: (timeRow.lineHeight - height) / 2
-        width: allDayButton.implicitWidth
-        height: allDayButton.implicitHeight
-        Keys.onPressed: function(event) { root.handleKey(event, allDayRow) }
-
-      Button {
-        id: allDayButton
-        anchors.fill: parent
-        hasCursor: allDayRow.activeFocus
-        text: Fr.t("text.toute_la_journee")
-        iconText: root.allDay ? "󰄵" : "󰄱"
-        bordered: true
-        selected: root.allDay
-        foreground: root.foreground
-        accent: root.accent
-        fontFamily: root.fontFamily
-        onClicked: root.allDay = !root.allDay
-      }
-      }
-
-      Text {
-        visible: !root.allDay
-        y: (timeRow.lineHeight - height) / 2
-        leftPadding: Style.space(6)
-        text: Fr.t("text.de")
-        color: Qt.darker(root.foreground, 1.5)
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.bodySmall
-        font.letterSpacing: 1
-      }
-
-      Column {
-        visible: !root.allDay
-        spacing: Style.space(6)
-
-        KeyField {
-          id: startField
-          width: Style.space(96)
-          placeholderText: "09:00"
-          foreground: root.foreground
-          font.family: root.fontFamily
-          keyHandler: root.handleKey
-        }
-
-        ZoneField {
-          id: startZone
-          visible: root.showZones
-          width: Style.space(96)
-          zones: root.zones
-          fallback: root.localZone
-          foreground: root.foreground
-          font.family: root.fontFamily
-          keyHandler: root.handleKey
-        }
-      }
-
-      Text {
-        visible: !root.allDay
-        y: (timeRow.lineHeight - height) / 2
-        text: Fr.t("text.a")
-        color: Qt.darker(root.foreground, 1.5)
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.bodySmall
-        font.letterSpacing: 1
-      }
-
-      Column {
-        visible: !root.allDay
-        spacing: Style.space(6)
-
-        KeyField {
-          id: endField
-          width: Style.space(96)
-          placeholderText: Fr.t("text.1_h")
-          foreground: root.foreground
-          font.family: root.fontFamily
-          keyHandler: root.handleKey
-        }
-
-        // Follows the start's zone until it is given its own.
-        ZoneField {
-          id: endZone
-          visible: root.showZones
-          width: Style.space(96)
-          zones: root.zones
-          fallback: startZone.chosen
-          foreground: root.foreground
-          font.family: root.fontFamily
-          keyHandler: root.handleKey
-        }
-      }
-
-      // HEY's globe: shows the zones, and hides them again, back on local time.
-      Text {
-        id: globe
-        visible: !root.allDay
-        y: (timeRow.lineHeight - height) / 2
-        text: "󰇧"
-        color: root.showZones || globeMouse.containsMouse ? root.accent : Qt.darker(root.foreground, 1.4)
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.body
-
-        MouseArea {
-          id: globeMouse
-          anchors.fill: parent
-          anchors.margins: -Style.space(6)
-          hoverEnabled: true
-          cursorShape: Qt.PointingHandCursor
-          onClicked: root.toggleZones()
-        }
-      }
-    }
-
-    // The zones the typing in a zone field could mean, the highlighted one
-    // chosen, with the region spelled out so two cities are never confused.
-    Flow {
-      readonly property var field: startZone.activeFocus ? startZone : (endZone.activeFocus ? endZone : null)
-      id: zoneMatches
-      visible: !root.allDay && field !== null && field.matches.length > 0
-      width: parent.width
-      spacing: Style.space(6)
-
-      Repeater {
-        model: zoneMatches.field ? zoneMatches.field.matches : []
-
-        Rectangle {
-          required property var modelData
-          required property int index
-          readonly property bool picked: !!zoneMatches.field
-            && index === Math.min(zoneMatches.field.cursor, zoneMatches.field.matches.length - 1)
-          width: zoneName.implicitWidth + Style.space(16)
-          height: zoneName.implicitHeight + Style.space(6)
-          radius: height / 2
-          color: picked ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.25) : "transparent"
-          border.width: 1
-          border.color: picked ? root.accent : Qt.darker(root.foreground, 2.2)
-
-          Text {
-            id: zoneName
-            anchors.centerIn: parent
-            textFormat: Text.PlainText
-            text: Cal.zoneLabel(modelData)
-            color: root.foreground
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.bodySmall
-          }
-
-          MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: if (zoneMatches.field) zoneMatches.field.cursor = index
-          }
-        }
-      }
+      form: root
     }
 
     KeyField {
@@ -857,76 +679,10 @@ Item {
       }
     }
 
-    Row {
-      id: remindRow
-      spacing: Style.space(10)
-      Keys.onPressed: function(event) { root.handleKey(event, remindRow) }
-
-      Text {
-        anchors.verticalCenter: parent.verticalCenter
-        text: Fr.t("text.rappel")
-        color: Qt.darker(root.foreground, 1.5)
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.bodySmall
-        font.letterSpacing: 1
-      }
-
-      ButtonGroup {
-        // Transparent at rest, not the theme background: the hover fill is a
-        // translucent tint, and fading to it from an opaque color flashes bright
-        // halfway through before settling.
-        background: "transparent"
-        anchors.verticalCenter: parent.verticalCenter
-        focusable: false
-        options: (root.keepsReminders ? [{ value: "keep", label: Fr.t("text.sans_changement") }] : []).concat([
-          { value: "", label: Fr.t("text.aucun") },
-          { value: "10m", label: Fr.t("text.10_min") },
-          { value: "30m", label: Fr.t("text.30_min") },
-          { value: "1h", label: Fr.t("text.1_h_f4926b") },
-          { value: "1d", label: Fr.t("text.1_j") }
-        ])
-        value: root.remind
-        // Lights the chosen reminder while the row has the keyboard.
-        cursorIndex: remindRow.activeFocus ? root.reminderValues.indexOf(root.remind) : -1
-        foreground: root.foreground
-        accent: root.accent
-        fontFamily: root.fontFamily
-        fontSize: Style.font.bodySmall
-        onChanged: function(value) { root.remind = value }
-      }
-    }
-
-    // A repeating event: is the change for this day, or the whole series?
-    Row {
-      id: scopeRow
-      visible: root.repeating
-      spacing: Style.space(10)
-      Keys.onPressed: function(event) { root.handleKey(event, scopeRow) }
-
-      Text {
-        anchors.verticalCenter: parent.verticalCenter
-        text: Fr.t("text.modifier")
-        color: Qt.darker(root.foreground, 1.5)
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.bodySmall
-        font.letterSpacing: 1
-      }
-
-      ButtonGroup {
-        background: "transparent"
-        anchors.verticalCenter: parent.verticalCenter
-        focusable: false
-        options: root.oneDayEditable
-          ? [{ value: "one", label: Fr.t("repeat.one") }, { value: "all", label: Fr.t("repeat.all") }]
-          : [{ value: "all", label: Fr.t("repeat.all") }]
-        value: root.scope
-        cursorIndex: scopeRow.activeFocus ? root.scopeValues.indexOf(root.scope) : -1
-        foreground: root.foreground
-        accent: root.accent
-        fontFamily: root.fontFamily
-        fontSize: Style.font.bodySmall
-        onChanged: function(value) { root.scope = value }
-      }
+    EventOptions {
+      id: options
+      width: parent.width
+      form: root
     }
 
     Item {

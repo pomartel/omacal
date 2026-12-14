@@ -24,7 +24,7 @@ mkdir -p "$work/out" "$repo/screenshots"
 OMACAL_PREVIEW_OUT="$work/out" OMACAL_PREVIEW_TIME="${OMACAL_PREVIEW_TIME:-}" timeout 60s quickshell -p "$work" --no-color >"$work/log" 2>&1 || true
 
 # A script error in the plugin is a bug even when an image still comes out.
-if grep -E "TypeError|ReferenceError|SyntaxError|is not a function|is not defined" "$work/log"; then
+if grep -E "Error:|is not a function|is not defined" "$work/log"; then
   echo "QML errors while rendering; see above." >&2
   exit 1
 fi
