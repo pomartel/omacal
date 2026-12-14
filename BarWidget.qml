@@ -7,6 +7,7 @@ import qs.Commons
 import qs.Ui
 import "Model.js" as Model
 import "Calendar.js" as Cal
+import "Changes.js" as Changes
 // The calendar services Calendar for Omarchy reads, each a Source: HEY, Google, and the
 // calendar feeds. Time tracking is HEY's own, so it is read from HEY.
 import "backends/Hey.js" as Hey
@@ -69,7 +70,7 @@ BarWidget {
   readonly property bool liveSync: Cal.settingOn(setting("liveSync"), true)
   readonly property string timeFormat: String(setting("timeFormat", "auto"))
   readonly property var hiddenCalendars: Cal.parseHiddenCalendars(setting("hiddenCalendars", []))
-  onHiddenCalendarsChanged: rebuildIndex()
+  onHiddenCalendarsChanged: { indexedCaches = []; Qt.callLater(root.rebuildIndex) }
   // Whether a place writes half past four as 16:30 or 4:30pm is a regional
   // convention, so "auto" reads it off the locale.
   readonly property bool hour24: timeFormat === "24"
@@ -86,6 +87,7 @@ BarWidget {
 
   Source {
     id: heySource
+    onReadyChanged: if (ready) root.refreshTimeTrack()
     backend: Hey
     enabled: root.heyEnabled
     context: root.sourceContext
@@ -201,8 +203,8 @@ BarWidget {
 
   function refresh() {
     displayDate = new Date()
-    if (panelLoader.item && panelLoader.item.refresh) panelLoader.item.refresh()
-    refreshCalendar(true)
+    if (panelLoader.item) panelLoader.item.refresh(true)
+    else refreshCalendar(true)
   }
 
   // ---- Fetching
@@ -256,21 +258,20 @@ BarWidget {
   }
   function sourceUpdated() {
     if (!root.sources || !root.activeSources) return;
-    var wasReady = {}
-    for (var i = 0; i < root.activeSources.length; i++) wasReady[root.activeSources[i].sourceId] = true
     root.sourcesRevision++
-    for (var j = 0; j < root.activeSources.length; j++)
-      if (!wasReady[root.activeSources[j].sourceId]) root.activeSources[j].refresh(baseWeeks().concat(root.visibleWeeks), true)
-    if (heySource.ready && !wasReady.hey) refreshTimeTrack()
     if (!heySource.ready) {
       root.timeTrack = null
       root.timeTracks = []
       root.tracksByDay = ({})
     }
-    rebuildIndex()
+    Qt.callLater(root.rebuildIndex)
   }
 
+  // Calendar labels and status can change without replacing any event data.
+  property var indexedCaches: []
   function rebuildIndex() {
+    var caches = root.sources.map(function(s) { return s.enabled ? s.weekCache : null })
+    var changed = caches.some(function(cache, i) { return cache !== root.indexedCaches[i] })
     var all = []
     var lists = []
     var errors = []
@@ -281,7 +282,7 @@ BarWidget {
       if (!source.enabled) continue
       if (source.ready) anyReady = true
       if (!source.loaded) allLoaded = false
-      all = all.concat(source.mergedEvents())
+      if (changed) all = all.concat(source.mergedEvents())
       if (source.ready || (source.sourceId === "google" && source.cacheLoaded))
         lists.push({ name: source.name, calendars: source.calendars })
     }
@@ -295,8 +296,17 @@ BarWidget {
     }
     for (var e = 0; e < speaking.length; e++)
       errors.push(speaking.length > 1 || root.activeSources.length > 0 ? speaking[e].name + ": " + speaking[e].error : speaking[e].error)
-    root.events = Cal.withoutDeclined(Cal.withoutHidden(all, root.hiddenCalendars)).filter(function(e) { return !root.deletedEventKeys[e.key]; })
-    root.byDay = Cal.indexByDay(root.events)
+    if (changed) {
+      root.indexedCaches = caches
+      var pending = {}
+      root.events = Cal.withoutDeclined(Cal.withoutHidden(all.filter(function(e) {
+        if (!root.deletedEventKeys[e.key]) return true
+        pending[e.key] = true
+        return false
+      }), root.hiddenCalendars))
+      root.deletedEventKeys = pending
+      root.byDay = Cal.indexByDay(root.events)
+    }
     root.calendars = Cal.mergeCalendars(lists)
     // The calendars a new event can go on, labelled as in the full list.
     root.writableCalendars = Cal.writableCalendars(root.calendars.filter(function(c) {
@@ -305,7 +315,7 @@ BarWidget {
     }))
     root.lastError = errors.join("\n")
     root.loaded = allLoaded || anyReady
-    checkReminders()
+    if (changed) checkReminders()
   }
 
   function sourceById(id) {
@@ -318,10 +328,11 @@ BarWidget {
   }
 
   // Forgets the cached copy of the weeks a change touched, and re-reads them.
-  function invalidateDay(dayKey, source) {
-    var keys = [Cal.weekStartKey(dayKey)].concat(root.visibleWeeks)
-    if (source) source.invalidate(keys)
-    else for (var i = 0; i < root.activeSources.length; i++) root.activeSources[i].invalidate(keys)
+  function refreshDays(sourceId, days) {
+    var source = sourceById(sourceId)
+    if (!source || !source.enabled) return
+    var keys = days.filter(Cal.isDayKey).map(function(day) { return Cal.weekStartKey(day) })
+    source.invalidate(keys.concat(root.visibleWeeks))
   }
 
   // Probes a service again: after its setup changed (a feed added, a
@@ -369,10 +380,12 @@ BarWidget {
   property var writingSource: null
   signal writeFinished(bool ok, string message)
 
-  function beginWrite(dayKey, source, send) {
+  property string previousDay: ""
+  function beginWrite(dayKey, source, send, fromDay) {
     if (root.writing || writer.running) return false
     root.writeError = ""
     root.writing = true
+    root.previousDay = fromDay || ""
     root.writingDayKey = dayKey || ""
     root.writingSource = source || null
     if (!send()) {
@@ -394,12 +407,14 @@ BarWidget {
       deleted[root.deletingEventKey] = true;
       root.deletedEventKeys = deleted;
       root.events = root.events.filter(function(e) { return !deleted[e.key]; });
+      root.byDay = Cal.indexByDay(root.events)
     }
     root.deletingEventKey = "";
     root.writing = false
     root.writeError = ok ? "" : message
     if (!ok) root.stoppedAt = 0
-    if (root.writingDayKey !== "") invalidateDay(root.writingDayKey, root.writingSource)
+    if (ok && root.writingDayKey !== "")
+      Changes.written(root.writingSource.sourceId, [root.writingDayKey, root.previousDay])
     refreshTimeTrack()
     root.writeFinished(ok, message)
   }
@@ -463,14 +478,13 @@ BarWidget {
     }
     // The day it was on and the day it moves to both need reading again.
     var from = Cal.eventDayKeys(event)
-    if (from.length > 0 && from[0] !== form.date) invalidateDay(from[0], source)
     if (source === heySource) {
       if (Api.editTarget(checked.request) === null)
         return refuseWrite("Calendar for Omarchy cannot name that event to " + source.name + ". Edit it there.")
-      return beginWrite(form.date, source, function() { return writer.heyEdit(checked.request) })
+      return beginWrite(form.date, source, function() { return writer.heyEdit(checked.request) }, from[0])
     }
     var write = source.backend.writeCommand("edit", checked.request, root.sourceContext)
-    return beginWrite(form.date, source, function() { return writer.run(source.backend, write.command, write.input) })
+    return beginWrite(form.date, source, function() { return writer.run(source.backend, write.command, write.input) }, from[0])
   }
 
   function deleteEvent(event, dayKey) {
@@ -669,7 +683,8 @@ BarWidget {
   onBarChanged: injectPanel()
   onSettingsChanged: injectPanel()
 
-  Component.onCompleted: refreshCalendar(true)
+  Component.onCompleted: Changes.subscribe(root)
+  Component.onDestruction: Changes.unsubscribe(root)
 
   SystemClock {
     id: clock

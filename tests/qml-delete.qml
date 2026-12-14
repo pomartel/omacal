@@ -30,6 +30,9 @@ ShellRoot {
         if (card.busy) throw new Error("Failed delete cannot be retried")
       } else {
         if (present) throw new Error("Successful delete still visible while refresh runs")
+        var day = Cal.eventDayKeys(root.targetEvent)[0]
+        if ((widget.byDay[day] || []).some(function(e) { return e.key === root.targetEvent.key }))
+          throw new Error("Deleted event still indexed")
         // Simulate an older in-flight fetch completing after the deletion.
         var week = Cal.weekStartKey(root.targetEvent.startsAt.substr(0, 10))
         var raw = { id: root.targetEvent.seriesId, calendar_id: root.targetEvent.calendarId,

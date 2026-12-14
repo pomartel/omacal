@@ -5,6 +5,7 @@ import "plugin/Calendar.js" as Cal
 
 ShellRoot {
   id: root
+  property int beforeQuickAdd: -1
   property bool submitted: false
   property bool keysChecked: false
   Plugin.Panel { id: calendarPanel }
@@ -71,6 +72,7 @@ ShellRoot {
     settings: ({ googleAccount: "calendar@example.test", notifications: false })
     onWriteFinished: function(ok, message) {
       if (!ok) throw new Error("Fixture write failed: " + message)
+      root.beforeQuickAdd = root.google.generation
       quickAdd.submit({title: "Fixture write", date: "2026-09-28", allDay: true,
                        calendarKey: "google:calendar@example.test"})
     }
@@ -82,6 +84,7 @@ ShellRoot {
       property var barConfig: ({ layout: { center: [{ id: "pomartel.omacal", googleAccount: "calendar@example.test" }] } })
       function hide(id) {
         if (quickAdd.error !== "" || quickAdd.busy) throw new Error("Quick-add write did not finish")
+        if (root.google.generation !== root.beforeQuickAdd + 1) throw new Error("Quick Add missed the bar")
         console.log("OMACAL_QML_SMOKE_OK")
         Qt.quit()
       }
@@ -107,8 +110,15 @@ ShellRoot {
       if (quickAdd.sources[1].sourceId !== "google") throw new Error("Quick add uses wrong backend")
       if (defaultQuickAdd.sources[1].sourceId !== "google") throw new Error("Default Google backend changed")
       if (!root.refreshRequested) {
+        if (!root.google.weekIsFresh(widget.baseWeeks()[0])) throw new Error("Cold start did not fetch current events")
+        if (widget.visibleWeeks.length || root.google.keepWeeks.length !== 2) throw new Error("Closed panel requested the month")
+        var index = widget.byDay
+        widget.rebuildIndex()
+        if (index !== widget.byDay) throw new Error("Unchanged event data rebuilt the index")
         root.refreshRequested = true
         widget.refreshCalendar(true)
+        root.google.invalidate(widget.baseWeeks())
+        if (root.google.queuedWeeks.length !== 2) throw new Error("In-flight invalidation lost its retry")
         return
       }
       if (widget.loading) return

@@ -56,6 +56,14 @@ lectures et écritures. Aucun secret n’est enregistré dans le cache.
   Chaque écriture réussie invalide les semaines ; une lecture commencée avant
   cette invalidation ne peut pas les réintroduire. Actualisation par défaut
   toutes les cinq minutes, avec conservation des données en cas de panne.
+- Dès la connexion, la barre lit la semaine courante et la suivante. Le mois
+  affiché s’ajoute pendant que le panneau est ouvert. Les périodes disjointes
+  sont téléchargées séparément. Une actualisation Google lit la liste des
+  calendriers une seule fois et enregistre la liste et les événements ensemble.
+- Une écriture confirmée, y compris par l’ajout rapide, déclenche une relecture
+  des semaines touchées dans les barres. Les réponses antérieures à cette
+  écriture sont ignorées. Le calendrier principal peut être décoché sans
+  empêcher la vérification du compte.
 
 ## Entretien
 
@@ -79,6 +87,7 @@ Les protections contre les réponses périmées restent dans `Source.qml`.
 ```sh
 tests/run
 node tests/sources/run.js
+tests/qml-smoke
 tests/check-french-input
 omarchy plugin validate "$PWD"
 ```

@@ -51,6 +51,9 @@ Item {
   property string error: ""
   property var queuedWeeks: []
   property var fetchingWeeks: []
+  property int generation: 0
+  property int fetchingGeneration: 0
+  readonly property bool combinedRead: sourceId === "google" && readsWeeks
   // The weeks the caller wants kept: the ones on screen and the ones whose
   // reminders can come due.
   property var keepWeeks: []
@@ -68,6 +71,7 @@ Item {
   property int contextRevision: 0
   onContextChanged: {
     contextRevision++;
+    generation++;
     cacheLoaded = false;
     mode = ""; checked = false; loading = false; loaded = false;
     weekCache = ({}); calendars = []; queuedWeeks = []; fetchingWeeks = [];
@@ -78,6 +82,7 @@ Item {
   function restoreLocalCache() {
     if (!enabled || cacheLoaded || !backend || !backend.cacheCommand || !context.account) return;
     cacheLoaded = true;
+    cacheProcess.generation = generation
     cacheProcess.command = command(backend.cacheCommand);
     cacheProcess.running = true;
   }
@@ -85,23 +90,18 @@ Item {
     var saved;
     try { saved = JSON.parse(text); } catch (e) { return; }
     if (!saved || saved.version !== 1 || !saved.weeks) return;
-    var cache = Object.assign({}, weekCache);
-    for (var key in saved.weeks) {
-      var entry = saved.weeks[key];
-      if (!Cal.isDayKey(key) || !entry || !Array.isArray(entry.events) || typeof entry.at !== "number" || cache[key]) continue;
-      var parsed = Cal.parseRangeOutput(JSON.stringify({week: key, events: entry.events}), sourceId);
-      if (parsed && parsed[key] !== null) cache[key] = {events: parsed[key], at: entry.at * 1000, cached: true};
-    }
-    weekCache = cache;
+    var cache = Cal.restoreWeeks(weekCache, saved.weeks, sourceId)
+    weekCache = cache
     if (!calendars.length) calendars = Cal.parseCalendars(JSON.stringify(saved.calendars || []), sourceId) || [];
     if (Object.keys(cache).length) loaded = true;
     updated();
   }
   Process {
     id: cacheProcess
+    property int generation: -1
     property string requestContext: ""
     onStarted: requestContext = JSON.stringify(root.context)
-    stdout: StdioCollector { onStreamFinished: if (root.enabled && cacheProcess.requestContext === JSON.stringify(root.context)) root.restoreCache(text) }
+    stdout: StdioCollector { onStreamFinished: if (root.enabled && cacheProcess.generation === root.generation && cacheProcess.requestContext === JSON.stringify(root.context)) root.restoreCache(text) }
   }
   onKeepWeeksChanged: queuedWeeks = queuedWeeks.filter(function(key) { return keepWeeks.indexOf(key) !== -1; })
   function probe() {
@@ -123,7 +123,7 @@ Item {
     }
     if (root.mode === "") return
     if (root.readsWeeks) requestWeeks(keys, force === true)
-    if (!calendarsProcess.running) {
+    if (!combinedRead && !calendarsProcess.running) {
       calendarsProcess.command = command(root.backend.calendarsCommand)
       calendarsProcess.running = true
     }
@@ -131,7 +131,7 @@ Item {
 
   function weekIsFresh(key) {
     var entry = root.weekCache[key]
-    return !!entry && entry.events !== null && (Date.now() - entry.at) < root.refreshIntervalSec * 1000
+    return !!entry && !entry.expired && entry.events !== null && (Date.now() - entry.at) < root.refreshIntervalSec * 1000
   }
 
   function requestWeeks(keys, force) {
@@ -145,10 +145,10 @@ Item {
     }
     if (wanted.length === 0) return
 
-    if (weekProcess.running) {
+    if (root.loading) {
       var queue = root.queuedWeeks.slice()
       for (var q = 0; q < wanted.length; q++)
-        if (queue.indexOf(wanted[q]) === -1 && root.fetchingWeeks.indexOf(wanted[q]) === -1) queue.push(wanted[q])
+        if (queue.indexOf(wanted[q]) === -1 && (force || root.fetchingWeeks.indexOf(wanted[q]) === -1)) queue.push(wanted[q])
       root.queuedWeeks = queue
       return
     }
@@ -157,6 +157,7 @@ Item {
     root.queuedWeeks = root.queuedWeeks.concat(wanted.slice(batchSize)).filter(function(k, i, a) { return a.indexOf(k) === i; });
     wanted = wanted.slice(0, batchSize);
     root.loading = true
+    root.fetchingGeneration = root.generation
     root.fetchingWeeks = wanted
     weekProcess.command = root.backend.fetchCommand(root.mode, wanted, root.context)
     weekProcess.running = true
@@ -165,7 +166,15 @@ Item {
   function applyWeeks(exitCode, stdout) {
     if (!root.enabled || weekProcess.requestContext !== JSON.stringify(root.context)) return;
     root.loading = false
-    var parsed = Cal.parseRangeOutput(stdout, root.sourceId)
+    if (fetchingGeneration !== generation) {
+      // A write completed after this read started. Retry without publishing its data.
+      root.fetchingWeeks = []
+      drainQueue()
+      return
+    }
+    var metadata = {}
+    var parsed = Cal.parseRangeOutput(stdout, root.sourceId, metadata)
+    if (metadata.calendars) root.calendars = metadata.calendars
     var cache = {}
     for (var key in root.weekCache) cache[key] = root.weekCache[key]
     var failed = false
@@ -205,6 +214,10 @@ Item {
     root.fetchingWeeks = []
     root.updated()
 
+    drainQueue()
+  }
+
+  function drainQueue() {
     if (root.queuedWeeks.length > 0) {
       var next = root.queuedWeeks
       root.queuedWeeks = []
@@ -214,7 +227,15 @@ Item {
 
   // The weeks a change touched, read again.
   function invalidate(keys) {
-    requestWeeks(keys, true)
+    generation++
+    // Expire affected copies even if navigation cancels a queued retry.
+    for (var i = 0; i < keys.length; i++)
+      if (weekCache[keys[i]]) weekCache[keys[i]].expired = true
+    if (!ready) {
+      probe()
+      return
+    }
+    requestWeeks(keys.concat(fetchingWeeks), true)
   }
 
   function mergedEvents() {
@@ -236,6 +257,12 @@ Item {
       probe()
       return
     }
+    generation++
+    cacheLoaded = false
+    queuedWeeks = []
+    fetchingWeeks = []
+    loading = false
+    weekProcess.running = false
     root.mode = ""
     root.checked = false
     root.missing = false
@@ -261,6 +288,7 @@ Item {
     property var output: null
     property var code: null
     onStarted: {
+      weekGrace.stop()
       requestContext = JSON.stringify(root.context);
       output = null
       code = null
@@ -312,10 +340,13 @@ Item {
         root.checked = true
         root.error = root.mode === "" ? Backend.message(probed.error || root.name + " could not start.") : ""
         if (root.mode === "") root.loaded = true
-        else if (!calendarsProcess.running) {
+        else if (probed.calendars) {
+          root.calendars = Cal.parseCalendars(JSON.stringify(probed.calendars), root.sourceId)
+        } else if (!calendarsProcess.running) {
           calendarsProcess.command = root.command(root.backend.calendarsCommand)
           calendarsProcess.running = true
         }
+        if (root.ready && root.readsWeeks) root.requestWeeks(root.keepWeeks, true)
         root.updated()
       }
     }

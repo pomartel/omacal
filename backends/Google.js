@@ -54,8 +54,11 @@ function probeCommand(context) {
 // as the account gws is signed in to.
 function probe(output) {
   var answer = parseAnswer(output)
-  if (answer && answer.ok === true)
-    return { mode: "api", version: "", account: String(answer.account || "").substr(0, 256), error: "" }
+  if (answer && answer.ok === true) {
+    var result = { mode: "api", version: "", account: String(answer.account || "").substr(0, 256), error: "" }
+    if (Array.isArray(answer.calendars)) result.calendars = answer.calendars
+    return result
+  }
   if (answer && answer.error)
     return { mode: "", version: "", account: "", missing: answer.missing === true, signIn: answer.signIn === true,
       error: String(answer.error).substr(0, 300) }

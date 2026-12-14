@@ -107,13 +107,17 @@ Panel {
     Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
   }
 
+  onOpenedChanged: {
+    if (root.opened) requestVisibleWeeks()
+    else if (root.hostWidget) root.hostWidget.showWeeks([])
+  }
   onWeeksChanged: requestVisibleWeeks()
   onHostWidgetChanged: requestVisibleWeeks()
 
   // Every HEY week the grid touches: six rows, and a seventh when the rows
   // start on Sunday and straddle HEY's Monday weeks.
   function requestVisibleWeeks() {
-    if (!root.hostWidget || !root.weeks || root.weeks.length === 0) return
+    if (!root.opened || !root.hostWidget || !root.weeks || root.weeks.length === 0) return
     var first = root.weeks[0].days[0].key
     var last = root.weeks[root.weeks.length - 1].days[6].key
     root.hostWidget.showWeeks(Cal.weekKeysBetween(first, last))
@@ -359,10 +363,10 @@ Panel {
       root.bar.centerHoverRevealSuppressed = value
   }
 
-  function refresh() {
+  function refresh(force) {
     root.today = new Date()
     root.goToToday()
-    if (root.hostWidget) root.hostWidget.refreshCalendar(false)
+    if (root.hostWidget) root.hostWidget.refreshCalendar(force === true)
   }
 
   function goToToday() {

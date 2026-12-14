@@ -5,6 +5,7 @@ import Quickshell.Wayland
 import qs.Commons as Commons
 import qs.Commons
 import "Calendar.js" as Cal
+import "Changes.js" as Changes
 import "backends/Hey.js" as Hey
 import "backends/Google.js" as Google
 
@@ -29,6 +30,8 @@ Item {
 
   property var calendars: []
   property bool busy: false
+  property string pendingSource: ""
+  property string pendingDay: ""
   property string error: ""
   // Set the first time the card opens: the services are asked from then
   // on, and not at all on a shell where it never does.
@@ -115,6 +118,8 @@ Item {
       root.error = "Pick a calendar to put the event on."
       return
     }
+    pendingSource = source.sourceId
+    pendingDay = formValues.date
     rememberCalendar(formValues.calendarKey)
     root.error = ""
     if (source === heySource) {
@@ -128,6 +133,7 @@ Item {
   function finishAdd(ok, message) {
     root.busy = false
     if (ok) {
+      Changes.written(pendingSource, [pendingDay])
       dismiss()
       return
     }

@@ -161,19 +161,20 @@ function normalizeEvent(raw, source) {
   var birthday = from === "google" && raw.event_type === "birthday"
   var title = boundedString(raw.title, 256) || "(untitled)"
   if (birthday && title.indexOf("🎁 ") !== 0) title = "🎁 " + title
-  var seriesId = boundedString(raw.id, 160)
-  var occurrenceId = boundedString(raw.occurrence_id, 160)
+  var idLimit = from === "google" ? 512 : 160
+  var seriesId = boundedString(raw.id, idLimit)
+  var occurrenceId = boundedString(raw.occurrence_id, idLimit)
   var calendarId = raw.calendar_id === 0 ? "" : boundedString(raw.calendar_id, 256)
   return {
     // A repeating series shares one id across every day it lands on, so the
     // start is part of the identity: two Mondays of a standup are two rows.
-    key: eventKey(from, occurrenceId || seriesId, startsAt),
+    key: eventKey(from, (from === "google" ? calendarId + "/" : "") + (occurrenceId || seriesId), startsAt),
     source: from,
     seriesId: seriesId,
     occurrenceId: occurrenceId,
     // A day of a series that HEY has written out on its own keeps its own
     // id in `id` and the series' here.
-    parentId: boundedString(raw.parent_id, 160),
+    parentId: boundedString(raw.parent_id, idLimit),
     recurring: raw.recurring === true,
     title: title,
     birthday: birthday,
@@ -217,7 +218,7 @@ function normalizeEvents(list, source) {
 // One line per week: { week, events } or { week, error: true }. Returns a map
 // from week key to its events, with `null` for a week that failed, or null
 // when the output as a whole is unusable.
-function parseRangeOutput(raw, source) {
+function parseRangeOutput(raw, source, metadata) {
   var text = String(raw === undefined || raw === null ? "" : raw)
   if (text.length > cliOutputByteLimit) return null
 
@@ -233,6 +234,8 @@ function parseRangeOutput(raw, source) {
     } catch (e) {
       continue
     }
+    if (metadata && parsed && Array.isArray(parsed.calendars))
+      metadata.calendars = parseCalendars(JSON.stringify(parsed.calendars), source)
     if (parsed && parsed.list === true && isDayKey(parsed.first) && isDayKey(parsed.last)) {
       found = true
       var listed = parsed.error === true || !Array.isArray(parsed.events)
@@ -628,8 +631,18 @@ function bucketByWeek(events, weekKeys) {
   return buckets
 }
 
-// Merges the per-week lists into one, dropping the copies a multi-day event
-// leaves in every week it crosses.
+// The live response wins if the disk snapshot arrives second.
+function restoreWeeks(current, saved, source) {
+  var cache = Object.assign({}, current)
+  for (var key in saved) {
+    var entry = saved[key]
+    if (!isDayKey(key) || !entry || !Array.isArray(entry.events) || typeof entry.at !== "number" || cache[key]) continue
+    cache[key] = {events: normalizeEvents(entry.events, source), at: entry.at * 1000, cached: true}
+  }
+  return cache
+}
+
+// Drop copies of events spanning multiple weeks.
 function mergeWeeks(cache) {
   var seen = {}
   var out = []
@@ -787,7 +800,7 @@ function eventDayKeys(event) {
     var endMs = event.endMs === null || event.endMs < event.startMs ? event.startMs : event.endMs
     var end = new Date(endMs)
     endKey = keyForDate(end)
-    if (endMs > event.startMs && end.getHours() === 0 && end.getMinutes() === 0 && endKey > startKey)
+    if (endMs > event.startMs && end.getHours() === 0 && end.getMinutes() === 0 && end.getSeconds() === 0 && end.getMilliseconds() === 0 && endKey > startKey)
       endKey = addDays(endKey, -1)
     cursor = startKey
     // Bounded so a corrupt or absurd end cannot spin here.
@@ -1847,6 +1860,7 @@ if (typeof module !== "undefined") {
     expandRecurring: expandRecurring,
     expandAll: expandAll,
     bucketByWeek: bucketByWeek,
+    restoreWeeks: restoreWeeks,
     mergeWeeks: mergeWeeks,
     parseHiddenCalendars: parseHiddenCalendars,
     withoutHidden: withoutHidden,
